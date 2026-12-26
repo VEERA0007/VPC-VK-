@@ -1,0 +1,74 @@
+<Window
+    x:Class="VeeraWindows.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Veera Parental Control">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="Base" />
+    </Window.SystemBackdrop>
+
+    <Grid Padding="28" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Fluent 2 Header -->
+        <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock
+                Text="Veera Parental Control"
+                Style="{ThemeResource TitleTextBlockStyle}" />
+            <TextBlock
+                x:Name="ConnectionStatusText"
+                Text="Connecting securely over TLS &amp; signed session tokens..."
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Quick Remote Controls -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10">
+            <Button
+                Content="Lock Device"
+                Style="{ThemeResource AccentButtonStyle}"
+                Click="OnLockClick" />
+            <Button
+                Content="Pause 30m"
+                Click="OnPauseClick" />
+            <Button
+                Content="Unlock Device"
+                Click="OnUnlockClick" />
+            <Button
+                Content="Generate AI Safety Briefing"
+                Click="OnAiBriefingClick" />
+        </StackPanel>
+
+        <!-- AI Message Risk Scanner Card -->
+        <Border
+            Grid.Row="2"
+            Padding="20"
+            CornerRadius="12"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <StackPanel Spacing="12">
+                <TextBlock
+                    Text="AI Message &amp; Link Risk Scanner"
+                    Style="{ThemeResource SubtitleTextBlockStyle}" />
+                <TextBox
+                    x:Name="ScanInputBox"
+                    PlaceholderText="Paste a message or URL to inspect for safety risks..."
+                    AcceptsReturn="True"
+                    Height="88" />
+                <Button
+                    Content="Scan for Safety Risks"
+                    Click="OnScanRiskClick" />
+                <TextBlock
+                    x:Name="ResultText"
+                    TextWrapping="Wrap"
+                    Style="{ThemeResource BodyTextBlockStyle}" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
