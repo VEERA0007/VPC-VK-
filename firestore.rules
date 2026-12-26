@@ -1,0 +1,218 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isFamilyParent(userId) {
+      return isOwner(userId)
+        && exists(/databases/$(database)/documents/families/$(userId))
+        && get(/databases/$(database)/documents/families/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidFamilyProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'email', 'pairingCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'pairingCode', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.pairingCode is string && data.pairingCode.matches('^[0-9]{9}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidManagedDevice(data) {
+      return data.keys().hasAll(['ownerId', 'deviceId', 'name', 'model', 'isLocked', 'dailyLimitMinutes', 'battery', 'lat', 'lng', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'deviceId', 'name', 'model', 'isLocked', 'dailyLimitMinutes', 'battery', 'lat', 'lng', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64
+        && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 60
+        && data.isLocked is bool
+        && data.dailyLimitMinutes is number && data.dailyLimitMinutes >= 0 && data.dailyLimitMinutes <= 1440
+        && data.battery is number && data.battery >= 0 && data.battery <= 100
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGeofenceZone(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'address', 'lat', 'lng', 'radiusMeters', 'notifyEnter', 'notifyExit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'address', 'lat', 'lng', 'radiusMeters', 'notifyEnter', 'notifyExit', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 140
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.radiusMeters is number && data.radiusMeters >= 50 && data.radiusMeters <= 20000
+        && data.notifyEnter is bool
+        && data.notifyExit is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppPolicy(data) {
+      return data.keys().hasAll(['ownerId', 'deviceId', 'appId', 'blocked', 'alwaysAllowed', 'dailyLimitMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'deviceId', 'appId', 'blocked', 'alwaysAllowed', 'dailyLimitMinutes', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64
+        && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.appId is string && data.appId.size() >= 1 && data.appId.size() <= 64
+        && data.appId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.blocked is bool
+        && data.alwaysAllowed is bool
+        && data.dailyLimitMinutes is number && data.dailyLimitMinutes >= 0 && data.dailyLimitMinutes <= 1440
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSafetyEvent(data) {
+      return data.keys().hasAll(['ownerId', 'deviceId', 'severity', 'title', 'detail', 'acknowledged', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'deviceId', 'severity', 'title', 'detail', 'acknowledged', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64
+        && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.severity in ['info', 'warning', 'critical']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 240
+        && data.acknowledged is bool
+        && data.createdAt is timestamp;
+    }
+
+    match /families/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidFamilyProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidFamilyProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'pairingCode', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /devices/{deviceId} {
+        allow get: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) && isFamilyParent(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deviceId)
+          && isValidManagedDevice(incoming())
+          && incoming().deviceId == deviceId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyParent(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deviceId)
+          && isValidManagedDevice(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'model', 'isLocked', 'dailyLimitMinutes', 'battery', 'lat', 'lng', 'updatedAt'])
+          && isFamilyParent(userId);
+        allow delete: if isValidId(userId) && isValidId(deviceId) && isFamilyParent(userId);
+      }
+
+      match /geofences/{geofenceId} {
+        allow get: if isValidId(userId) && isValidId(geofenceId) && isOwner(userId) && isFamilyParent(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(geofenceId)
+          && isValidGeofenceZone(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyParent(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(geofenceId)
+          && isValidGeofenceZone(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'lat', 'lng', 'radiusMeters', 'notifyEnter', 'notifyExit', 'updatedAt'])
+          && isFamilyParent(userId);
+        allow delete: if isValidId(userId) && isValidId(geofenceId) && isFamilyParent(userId);
+      }
+
+      match /appPolicies/{policyId} {
+        allow get: if isValidId(userId) && isValidId(policyId) && isOwner(userId) && isFamilyParent(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(policyId)
+          && isValidAppPolicy(incoming())
+          && incoming().updatedAt == request.time
+          && isFamilyParent(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(policyId)
+          && isValidAppPolicy(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().appId == existing().appId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['blocked', 'alwaysAllowed', 'dailyLimitMinutes', 'updatedAt'])
+          && isFamilyParent(userId);
+        allow delete: if isValidId(userId) && isValidId(policyId) && isFamilyParent(userId);
+      }
+
+      match /alerts/{alertId} {
+        allow get: if isValidId(userId) && isValidId(alertId) && isOwner(userId) && isFamilyParent(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alertId)
+          && isValidSafetyEvent(incoming())
+          && incoming().createdAt == request.time
+          && isFamilyParent(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alertId)
+          && isValidSafetyEvent(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged'])
+          && isFamilyParent(userId);
+        allow delete: if isValidId(userId) && isValidId(alertId) && isFamilyParent(userId);
+      }
+    }
+  }
+}

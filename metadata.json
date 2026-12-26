@@ -1,0 +1,6 @@
+{
+  "name": "Veera Parental Control & Veera Kids",
+  "description": "Real-time parental control and companion kids safety suite featuring live screen monitoring, instant app blocking, screen time schedules, geofencing, and GPS location tracking.",
+  "requestFramePermissions": ["geolocation", "camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
