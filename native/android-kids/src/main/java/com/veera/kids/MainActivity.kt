@@ -6,6 +6,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -219,14 +220,21 @@ class MainActivity : ComponentActivity() {
                         mediaActiveState.value = false
                         statusState.value = "Camera & audio stream stopped."
                     } else {
-                        val intent = Intent(this, VeeraMediaStreamService::class.java).apply {
-                            putExtra(VeeraMediaStreamService.EXTRA_CAMERA_ENABLED, true)
-                            putExtra(VeeraMediaStreamService.EXTRA_AUDIO_ENABLED, true)
-                            putExtra(VeeraMediaStreamService.EXTRA_CAMERA_FACING, "rear")
+                        val hasCam = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (!hasCam && !hasMic) {
+                            statusState.value = "Grant Camera and Microphone permissions first (Setup step 1)."
+                        } else {
+                            val intent = Intent(this, VeeraMediaStreamService::class.java).apply {
+                                putExtra(VeeraMediaStreamService.EXTRA_CAMERA_ENABLED, hasCam)
+                                putExtra(VeeraMediaStreamService.EXTRA_AUDIO_ENABLED, hasMic)
+                                putExtra(VeeraMediaStreamService.EXTRA_CAMERA_FACING, "rear")
+                            }
+                            lastMediaKey = "$hasCam:$hasMic:rear"
+                            startFgServiceSafe(intent)
+                            mediaActiveState.value = true
+                            statusState.value = "Camera & audio foreground stream active."
                         }
-                        startFgServiceSafe(intent)
-                        mediaActiveState.value = true
-                        statusState.value = "Camera & audio foreground stream active."
                     }
                 },
                 onOpenUsageSettings = {
@@ -281,6 +289,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startLocationService(deviceId: String) {
+        val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            statusState.value = "Grant Location permission first (Setup step 1)."
+            return
+        }
         val intent = Intent(this, VeeraLocationService::class.java).apply {
             putExtra("deviceId", deviceId)
         }

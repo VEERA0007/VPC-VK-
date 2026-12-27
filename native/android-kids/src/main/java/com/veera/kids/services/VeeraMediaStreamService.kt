@@ -1,5 +1,6 @@
 package com.veera.kids.services
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,6 +8,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -59,16 +61,6 @@ class VeeraMediaStreamService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                103,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(103, notification)
-        }
         secureClient = VeeraSecureClient(VeeraPrefs.getServerUrl(this))
     }
 
@@ -77,14 +69,26 @@ class VeeraMediaStreamService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val enableCamera = intent?.getBooleanExtra(EXTRA_CAMERA_ENABLED, false) ?: false
-        val enableAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
+        val hasCam = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val enableCamera = (intent?.getBooleanExtra(EXTRA_CAMERA_ENABLED, false) ?: false) && hasCam
+        val enableAudio = (intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false) && hasMic
         val facing = intent?.getStringExtra(EXTRA_CAMERA_FACING) ?: "rear"
         val deviceId = VeeraPrefs.getDeviceId(this)
 
         if (!enableCamera && !enableAudio) {
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            var fgTypes = 0
+            if (enableCamera) fgTypes = fgTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            if (enableAudio) fgTypes = fgTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            startForeground(103, notification, fgTypes)
+        } else {
+            startForeground(103, notification)
         }
 
         scope.launch {

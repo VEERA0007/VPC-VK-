@@ -53,6 +53,9 @@ jobs:
       - name: Build Android Parental Control APK
         working-directory: native/android-parental-control
         run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Verify APK output & size
+        working-directory: native/android-parental-control
+        run: ls -lh build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: veera-parental-control-android
@@ -86,6 +89,9 @@ jobs:
       - name: Build Veera Kids APK
         working-directory: native/android-kids
         run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Verify APK output & size
+        working-directory: native/android-kids
+        run: ls -lh build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: veera-kids-android
