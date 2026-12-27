@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_desc">Veera Kids checks the foreground app name to enforce parent-approved app blocks and screen-time limits with explicit guardian consent.</string>
+    <string name="app_name">Veera Kids</string>
+    <string name="notification_listener_label">Veera Notification Monitor</string>
+    <string name="device_admin_label">Veera Kids Admin Protection</string>
+    <string name="accessibility_service_desc">Veera Kids checks the foreground app name to enforce parent-approved app blocks, Focus Mode, and screen-time schedules with explicit guardian consent. It never reads passwords or private screen text.</string>
 </resources>

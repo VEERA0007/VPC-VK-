@@ -9,25 +9,26 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
+import com.veera.kids.data.PermissionSnapshot
+import com.veera.kids.data.VeeraPermissionHelper
 import com.veera.kids.data.VeeraPrefs
 import com.veera.kids.network.VeeraSecureClient
 import com.veera.kids.services.VeeraAppBlockerService
+import com.veera.kids.services.VeeraCallSmsReporter
 import com.veera.kids.services.VeeraDeviceAdminReceiver
 import com.veera.kids.services.VeeraLocationService
 import com.veera.kids.services.VeeraMediaStreamService
 import com.veera.kids.services.VeeraScreenMirrorService
 import com.veera.kids.services.VeeraUsageReporter
 import com.veera.kids.ui.VeeraKidsScreen
+import com.veera.kids.ui.WizardStep
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.contentOrNull
@@ -36,16 +37,37 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class MainActivity : ComponentActivity() {
     private lateinit var secureClient: VeeraSecureClient
-    private var mirrorActiveState = mutableStateOf(false)
-    private var mediaActiveState = mutableStateOf(false)
-    private var statusState = mutableStateOf<String?>(null)
+    private val mirrorActiveState = mutableStateOf(false)
+    private val mediaActiveState = mutableStateOf(false)
+    private val statusState = mutableStateOf<String?>(null)
+    private val permissionsState = mutableStateOf(PermissionSnapshot())
+    private val callSmsEnabledState = mutableStateOf(false)
     private var lastMediaKey: String = ""
+    private var lastSyncedPerms: PermissionSnapshot? = null
 
-    private val runtimePermissionsLauncher = registerForActivityResult(
+    private val coreRuntimeLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
         val count = granted.values.count { it }
-        statusState.value = "Granted $count of ${granted.size} runtime permissions."
+        refreshPermissions(syncToServer = true)
+        statusState.value = "Granted $count of ${granted.size} core permissions."
+    }
+
+    private val callSmsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        val allGranted = granted.values.all { it }
+        VeeraPrefs.setCallSmsSyncEnabled(this, allGranted)
+        callSmsEnabledState.value = allGranted
+        refreshPermissions(syncToServer = true)
+        statusState.value = if (allGranted) {
+            "Calls & SMS safety sync enabled."
+        } else {
+            "Calls & SMS permission was not granted."
+        }
+        if (allGranted && VeeraPrefs.isPaired(this)) {
+            syncTelemetry(VeeraPrefs.getDeviceId(this), showNotice = false)
+        }
     }
 
     private val screenCaptureLauncher = registerForActivityResult(
@@ -59,6 +81,7 @@ class MainActivity : ComponentActivity() {
             startFgServiceSafe(intent)
             mirrorActiveState.value = true
             statusState.value = "Live screen mirroring started (visible notification active)."
+            syncPermissionFlag("screenCapture", true)
         } else {
             statusState.value = "Screen capture permission was canceled."
         }
@@ -67,16 +90,35 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         secureClient = VeeraSecureClient(VeeraPrefs.getServerUrl(this))
+        permissionsState.value = VeeraPermissionHelper.snapshot(this)
+        callSmsEnabledState.value = VeeraPrefs.isCallSmsSyncEnabled(this)
+
+        // Hydrate Focus Mode into the Accessibility blocker immediately on launch
+        VeeraAppBlockerService.setFocusMode(VeeraPrefs.isFocusModeEnabled(this))
 
         setContent {
+            var step by remember { mutableStateOf(WizardStep.SPLASH) }
             var serverUrl by remember { mutableStateOf(VeeraPrefs.getServerUrl(this)) }
             var childName by remember { mutableStateOf(VeeraPrefs.getChildName(this)) }
+            var avatarId by remember { mutableStateOf(VeeraPrefs.getAvatarId(this)) }
+            var birthYear by remember { mutableStateOf(VeeraPrefs.getBirthYear(this)) }
+            var birthMonth by remember { mutableStateOf(VeeraPrefs.getBirthMonth(this)) }
             var deviceId by remember { mutableStateOf(VeeraPrefs.getDeviceId(this)) }
+            var guardianLabel by remember { mutableStateOf(VeeraPrefs.getGuardianLabel(this)) }
             var isPaired by remember { mutableStateOf(VeeraPrefs.isPaired(this)) }
             var isConnected by remember { mutableStateOf(false) }
+            var isPairingBusy by remember { mutableStateOf(false) }
+            var pairingError by remember { mutableStateOf<String?>(null) }
+            var focusModeEnabled by remember { mutableStateOf(VeeraPrefs.isFocusModeEnabled(this)) }
+            var blockedAppsCount by remember { mutableStateOf(VeeraPrefs.getBlockedPackages(this).size) }
+            var blockedDomainsCount by remember { mutableStateOf(VeeraPrefs.getBlockedDomains(this).size) }
+
             val mirrorActive by mirrorActiveState
             val mediaActive by mediaActiveState
             val statusMessage by statusState
+            val permissions by permissionsState
+            val callSmsEnabled by callSmsEnabledState
+            val childAge = VeeraPrefs.computeAge(birthYear, birthMonth)
 
             fun reconnectSocket() {
                 lifecycleScope.launch {
@@ -90,20 +132,26 @@ class MainActivity : ComponentActivity() {
                                 }
                                 val policy = secureClient.parsePolicyForDevice(text, activeId)
                                 if (policy != null) {
+                                    if (!policy.parentName.isNullOrBlank()) {
+                                        VeeraPrefs.setGuardianLabel(this@MainActivity, policy.parentName)
+                                        guardianLabel = policy.parentName
+                                    }
                                     VeeraPrefs.savePolicySnapshot(
                                         context = this@MainActivity,
                                         isLocked = policy.isLocked,
                                         blockedPackages = policy.blockedPackages,
                                         alwaysAllowedPackages = policy.alwaysAllowedPackages,
+                                        blockedDomains = policy.blockedDomains,
                                         schedulesJson = policy.schedulesJson
                                     )
+                                    blockedAppsCount = policy.blockedPackages.size
+                                    blockedDomainsCount = policy.blockedDomains.size
                                     VeeraAppBlockerService.updatePolicy(
                                         blocked = policy.blockedPackages,
                                         alwaysAllowed = policy.alwaysAllowedPackages,
                                         locked = policy.isLocked,
                                         schedules = policy.schedulesJson
                                     )
-                                    // If parent toggled Instant Block and Device Admin is active, lock screen cleanly
                                     if (policy.isLocked) {
                                         runCatching {
                                             val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
@@ -111,7 +159,6 @@ class MainActivity : ComponentActivity() {
                                             if (dpm.isAdminActive(comp)) dpm.lockNow()
                                         }
                                     }
-                                    // Sync live camera lens / audio state only when it actually changes
                                     val nextMediaKey = "${policy.cameraActive}:${policy.audioActive}:${policy.cameraFacing}"
                                     if (mediaActiveState.value && nextMediaKey != lastMediaKey) {
                                         lastMediaKey = nextMediaKey
@@ -150,14 +197,51 @@ class MainActivity : ComponentActivity() {
             }
 
             VeeraKidsScreen(
+                step = step,
+                versionName = BuildConfig.VERSION_NAME,
                 serverUrl = serverUrl,
                 childName = childName,
+                avatarId = avatarId,
+                birthYear = birthYear,
+                birthMonth = birthMonth,
+                childAge = childAge,
                 deviceId = deviceId,
+                guardianLabel = guardianLabel,
                 isPaired = isPaired,
                 isConnected = isConnected,
+                isPairingBusy = isPairingBusy,
+                pairingError = pairingError,
+                focusModeEnabled = focusModeEnabled,
                 mirrorActive = mirrorActive,
                 mediaActive = mediaActive,
+                callSmsEnabled = callSmsEnabled,
+                blockedAppsCount = blockedAppsCount,
+                blockedDomainsCount = blockedDomainsCount,
+                permissions = permissions,
                 statusMessage = statusMessage,
+                onStepChange = { next ->
+                    pairingError = null
+                    step = next
+                },
+                onSplashFinished = {
+                    step = when {
+                        VeeraPrefs.isPaired(this) && VeeraPrefs.isOnboardingDone(this) -> WizardStep.HOME
+                        VeeraPrefs.isPaired(this) -> WizardStep.PERMISSIONS
+                        VeeraPermissionHelper.isParentAppInstalled(this) -> WizardStep.DUAL_APP
+                        VeeraPrefs.isConsentAccepted(this) -> WizardStep.PAIR
+                        else -> WizardStep.CONSENT
+                    }
+                },
+                onOpenParentApp = {
+                    val opened = VeeraPermissionHelper.openParentApp(this)
+                    if (!opened) {
+                        statusState.value = "Veera Parental Control could not be opened."
+                    }
+                },
+                onAcceptConsent = {
+                    VeeraPrefs.setConsentAccepted(this, true)
+                    step = WizardStep.PAIR
+                },
                 onSaveServerUrl = { nextUrl ->
                     VeeraPrefs.setServerUrl(this, nextUrl)
                     val saved = VeeraPrefs.getServerUrl(this)
@@ -166,21 +250,54 @@ class MainActivity : ComponentActivity() {
                     reconnectSocket()
                     statusState.value = "Saved server URL and reconnected over HTTPS/WSS."
                 },
-                onPairDevice = { code, name, consent ->
+                onPairDevice = { code ->
+                    isPairingBusy = true
+                    pairingError = null
+                    val currentAge = VeeraPrefs.computeAge(birthYear, birthMonth)
                     lifecycleScope.launch {
-                        secureClient.bindDevice(code, name, android.os.Build.MODEL, consent)
-                            .onSuccess { res ->
-                                val returnedId = res["data"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
-                                    ?: deviceId
-                                VeeraPrefs.savePairing(this@MainActivity, returnedId, name)
-                                deviceId = returnedId
-                                childName = name
-                                isPaired = true
-                                startLocationService(returnedId)
-                                syncTelemetry(returnedId, showNotice = false)
-                                statusState.value = "Paired $name ($returnedId) securely with Veera Parental Control."
+                        secureClient.bindDevice(
+                            code = code,
+                            childName = childName,
+                            model = Build.MODEL,
+                            guardianConsent = true,
+                            age = currentAge
+                        ).onSuccess { res ->
+                            val returnedId = res["data"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+                                ?: deviceId
+                            VeeraPrefs.savePairing(this@MainActivity, returnedId, childName)
+                            deviceId = returnedId
+                            isPaired = true
+                            isPairingBusy = false
+                            pairingError = null
+                            step = WizardStep.PROFILE
+                        }.onFailure { err ->
+                            isPairingBusy = false
+                            val rawMsg = err.message.orEmpty()
+                            pairingError = when {
+                                rawMsg.contains("match", ignoreCase = true) -> "Binding code incorrect. Check Veera Parental Control."
+                                rawMsg.contains("expired", ignoreCase = true) -> "Binding code expired. Regenerate a new code in the parent app."
+                                else -> rawMsg.ifBlank { "Unable to bind device. Check server URL and try again." }
                             }
-                            .onFailure { statusState.value = it.message ?: "Pairing failed." }
+                        }
+                    }
+                },
+                onSaveProfile = { name, nextAvatar, nextYear, nextMonth ->
+                    VeeraPrefs.saveChildProfile(this, name, nextAvatar, nextYear, nextMonth)
+                    childName = name
+                    avatarId = nextAvatar
+                    birthYear = nextYear
+                    birthMonth = nextMonth
+                    statusState.value = "Child profile saved."
+                    step = if (VeeraPrefs.isOnboardingDone(this)) WizardStep.HOME else WizardStep.PERMISSIONS
+                },
+                onToggleFocusMode = { enabled ->
+                    focusModeEnabled = enabled
+                    VeeraPrefs.setFocusModeEnabled(this, enabled)
+                    VeeraAppBlockerService.setFocusMode(enabled)
+                    statusState.value = if (enabled) {
+                        "Focus Mode enabled — distracting apps are paused."
+                    } else {
+                        "Focus Mode turned off."
                     }
                 },
                 onTriggerSos = {
@@ -202,7 +319,6 @@ class MainActivity : ComponentActivity() {
                 },
                 onStartLocationService = {
                     startLocationService(VeeraPrefs.getDeviceId(this@MainActivity))
-                    statusState.value = "Location foreground service active."
                 },
                 onToggleMirror = {
                     if (mirrorActive) {
@@ -223,7 +339,8 @@ class MainActivity : ComponentActivity() {
                         val hasCam = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                         if (!hasCam && !hasMic) {
-                            statusState.value = "Grant Camera and Microphone permissions first (Setup step 1)."
+                            statusState.value = "Grant Camera or Microphone permission in Parental Settings first."
+                            step = WizardStep.PERMISSIONS
                         } else {
                             val intent = Intent(this, VeeraMediaStreamService::class.java).apply {
                                 putExtra(VeeraMediaStreamService.EXTRA_CAMERA_ENABLED, hasCam)
@@ -237,16 +354,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
-                onOpenUsageSettings = {
-                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                },
-                onOpenAccessibilitySettings = {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                },
-                onOpenNotificationSettings = {
-                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                },
-                onRequestRuntimePermissions = {
+                onRequestCoreRuntime = {
                     val perms = mutableListOf(
                         Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -256,49 +364,107 @@ class MainActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         perms.add(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                    runtimePermissionsLauncher.launch(perms.toTypedArray())
+                    coreRuntimeLauncher.launch(perms.toTypedArray())
                 },
-                onOpenBatterySettings = {
-                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                    if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                        runCatching {
-                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                data = Uri.parse("package:$packageName")
-                            }
-                            startActivity(intent)
-                        }.onFailure {
-                            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        }
+                onToggleCallSms = {
+                    val snap = VeeraPermissionHelper.snapshot(this)
+                    if (snap.callSmsGranted) {
+                        val next = !VeeraPrefs.isCallSmsSyncEnabled(this)
+                        VeeraPrefs.setCallSmsSyncEnabled(this, next)
+                        callSmsEnabledState.value = next
+                        statusState.value = if (next) "Calls & SMS sync enabled." else "Calls & SMS sync paused."
                     } else {
-                        statusState.value = "Battery optimization is already unrestricted."
-                    }
-                },
-                onEnableDeviceAdmin = {
-                    val component = ComponentName(this, VeeraDeviceAdminReceiver::class.java)
-                    val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                        putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
-                        putExtra(
-                            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                            "Protects Veera Kids from accidental removal on this managed family device."
+                        callSmsLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.READ_CALL_LOG,
+                                Manifest.permission.READ_SMS
+                            )
                         )
                     }
-                    startActivity(intent)
+                },
+                onRequestOverlay = {
+                    VeeraPermissionHelper.openOverlaySettings(this)
+                },
+                onOpenUsageSettings = {
+                    VeeraPermissionHelper.openUsageAccessSettings(this)
+                },
+                onOpenAccessibilitySettings = {
+                    VeeraPermissionHelper.openAccessibilitySettings(this)
+                },
+                onOpenNotificationSettings = {
+                    VeeraPermissionHelper.openNotificationListenerSettings(this)
+                },
+                onOpenBatterySettings = {
+                    VeeraPermissionHelper.openBatteryOptimizationSettings(this)
+                },
+                onOpenPowerSavingSettings = {
+                    VeeraPermissionHelper.openPowerSavingSettings(this)
+                },
+                onEnableDeviceAdmin = {
+                    VeeraPermissionHelper.openDeviceAdminPrompt(this)
+                },
+                onFinishOnboarding = {
+                    VeeraPrefs.setOnboardingDone(this, true)
+                    refreshPermissions(syncToServer = true)
+                    if (VeeraPrefs.isPaired(this)) {
+                        startLocationService(VeeraPrefs.getDeviceId(this))
+                        syncTelemetry(VeeraPrefs.getDeviceId(this), showNotice = false)
+                    }
+                    step = WizardStep.HOME
+                },
+                onRePair = {
+                    pairingError = null
+                    step = WizardStep.PAIR
+                },
+                onUninstallApp = {
+                    VeeraPermissionHelper.requestUninstall(this)
                 }
             )
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshPermissions(syncToServer = VeeraPrefs.isPaired(this))
+    }
+
+    private fun refreshPermissions(syncToServer: Boolean) {
+        val snap = VeeraPermissionHelper.snapshot(this)
+        permissionsState.value = snap
+        callSmsEnabledState.value = VeeraPrefs.isCallSmsSyncEnabled(this)
+
+        if (syncToServer && VeeraPrefs.isPaired(this) && snap != lastSyncedPerms) {
+            lastSyncedPerms = snap
+            val deviceId = VeeraPrefs.getDeviceId(this)
+            lifecycleScope.launch {
+                secureClient.updatePermission(deviceId, "locationTracking", snap.locationGranted)
+                secureClient.updatePermission(deviceId, "appUsageAccess", snap.usageAccessGranted)
+                secureClient.updatePermission(deviceId, "notificationMirror", snap.notificationListenerEnabled)
+                secureClient.updatePermission(deviceId, "cameraAccess", snap.cameraGranted)
+                secureClient.updatePermission(deviceId, "micAccess", snap.audioGranted)
+            }
+        }
+    }
+
+    private fun syncPermissionFlag(key: String, enabled: Boolean) {
+        if (!VeeraPrefs.isPaired(this)) return
+        val deviceId = VeeraPrefs.getDeviceId(this)
+        lifecycleScope.launch {
+            secureClient.updatePermission(deviceId, key, enabled)
+        }
+    }
+
     private fun startLocationService(deviceId: String) {
-        val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) {
-            statusState.value = "Grant Location permission first (Setup step 1)."
+        val snap = VeeraPermissionHelper.snapshot(this)
+        if (!snap.locationGranted) {
+            statusState.value = "Grant Location permission in Parental Settings first."
             return
         }
         val intent = Intent(this, VeeraLocationService::class.java).apply {
             putExtra("deviceId", deviceId)
         }
         startFgServiceSafe(intent)
+        statusState.value = "Location foreground service active."
     }
 
     private fun startFgServiceSafe(intent: Intent) {
@@ -316,7 +482,7 @@ class MainActivity : ComponentActivity() {
     private fun syncTelemetry(deviceId: String, showNotice: Boolean) {
         lifecycleScope.launch {
             val snap = VeeraUsageReporter.collect(this@MainActivity)
-            secureClient.pushTelemetry(
+            val result = secureClient.pushTelemetry(
                 deviceId = deviceId,
                 battery = snap.battery,
                 charging = snap.charging,
@@ -325,9 +491,12 @@ class MainActivity : ComponentActivity() {
                 osVersion = snap.osVersion,
                 totalUsedMinutesToday = snap.totalUsedMinutesToday,
                 appUsage = snap.appUsage
-            ).onSuccess {
+            )
+            val callSmsCount = VeeraCallSmsReporter.syncNewEntries(this@MainActivity, secureClient, deviceId)
+            result.onSuccess {
                 if (showNotice) {
-                    statusState.value = "Synced ${snap.totalUsedMinutesToday}m usage & ${snap.battery}% battery."
+                    val extra = if (callSmsCount > 0) " & $callSmsCount call/SMS log(s)" else ""
+                    statusState.value = "Synced ${snap.totalUsedMinutesToday}m usage, ${snap.battery}% battery$extra."
                 }
             }.onFailure {
                 if (showNotice) {

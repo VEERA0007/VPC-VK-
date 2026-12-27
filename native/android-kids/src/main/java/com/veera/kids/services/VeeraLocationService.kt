@@ -1,11 +1,13 @@
 package com.veera.kids.services
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -49,7 +51,7 @@ class VeeraLocationService : Service() {
                     address = "Live GPS (${String.format("%.4f", location.latitude)}, ${String.format("%.4f", location.longitude)})",
                     speedKmh = speedKmh
                 )
-                // Also sync battery & UsageStats telemetry roughly every 60 seconds
+                // Also sync battery, UsageStats, and optional Call/SMS logs roughly every 60 seconds
                 val now = System.currentTimeMillis()
                 if (now - lastTelemetryAtMs >= 60_000L) {
                     lastTelemetryAtMs = now
@@ -64,6 +66,7 @@ class VeeraLocationService : Service() {
                         totalUsedMinutesToday = snap.totalUsedMinutesToday,
                         appUsage = snap.appUsage
                     )
+                    VeeraCallSmsReporter.syncNewEntries(this@VeeraLocationService, client, activeDeviceId)
                 }
             }
         }
@@ -74,16 +77,24 @@ class VeeraLocationService : Service() {
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
         secureClient = VeeraSecureClient(VeeraPrefs.getServerUrl(this))
         activeDeviceId = VeeraPrefs.getDeviceId(this)
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
             startForeground(101, notification)
         }
-    }
 
-    @SuppressLint("MissingPermission")
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         activeDeviceId = intent?.getStringExtra("deviceId") ?: VeeraPrefs.getDeviceId(this)
         secureClient?.updateBaseUrl(VeeraPrefs.getServerUrl(this))
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 15_000L)

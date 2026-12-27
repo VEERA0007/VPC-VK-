@@ -30,11 +30,13 @@ data class SyncedDevicePolicy(
     val isLocked: Boolean,
     val blockedPackages: Set<String>,
     val alwaysAllowedPackages: Set<String>,
+    val blockedDomains: Set<String>,
     val schedulesJson: String,
     val screenMirrorActive: Boolean,
     val cameraActive: Boolean,
     val cameraFacing: String,
-    val audioActive: Boolean
+    val audioActive: Boolean,
+    val parentName: String? = null
 )
 
 /**
@@ -196,7 +198,8 @@ class VeeraSecureClient(
         code: String,
         childName: String,
         model: String,
-        guardianConsent: Boolean
+        guardianConsent: Boolean,
+        age: Int = 9
     ): Result<JsonObject> =
         postAction(buildJsonObject {
             put("type", "pairing:bind")
@@ -204,6 +207,19 @@ class VeeraSecureClient(
             put("childName", childName)
             put("deviceModel", model)
             put("guardianConsent", guardianConsent)
+            put("age", age.coerceIn(4, 17))
+        })
+
+    suspend fun updatePermission(
+        deviceId: String,
+        permissionKey: String,
+        enabled: Boolean
+    ): Result<JsonObject> =
+        postAction(buildJsonObject {
+            put("type", "permissions:update")
+            put("deviceId", deviceId)
+            put("permission", permissionKey)
+            put("enabled", enabled)
         })
 
     suspend fun requestAiSafetyBriefing(deviceId: String, question: String? = null): Result<JsonObject> =
@@ -223,6 +239,8 @@ class VeeraSecureClient(
             val root = json.parseToJsonElement(wsText).jsonObject
             if (root["type"]?.jsonPrimitive?.contentOrNull != "state:sync") return null
             val payload = root["payload"]?.jsonObject ?: return null
+            val parentName = payload["parentName"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
             val devices = payload["devices"]?.jsonArray ?: return null
             val matched = devices.firstOrNull {
                 it.jsonObject["id"]?.jsonPrimitive?.contentOrNull == targetDeviceId
@@ -232,6 +250,7 @@ class VeeraSecureClient(
             val isLocked = matched["isLocked"]?.jsonPrimitive?.booleanOrNull ?: false
             val blocked = mutableSetOf<String>()
             val alwaysAllowed = mutableSetOf<String>()
+            val blockedDomains = mutableSetOf<String>()
 
             matched["apps"]?.jsonArray?.forEach { appEl ->
                 val appObj = appEl.jsonObject
@@ -243,6 +262,11 @@ class VeeraSecureClient(
                 if (appObj["alwaysAllowed"]?.jsonPrimitive?.booleanOrNull == true) {
                     alwaysAllowed.add(pkg)
                 }
+            }
+
+            matched["blockedDomains"]?.jsonArray?.forEach { domEl ->
+                val d = domEl.jsonPrimitive.contentOrNull?.trim().orEmpty()
+                if (d.isNotEmpty()) blockedDomains.add(d)
             }
 
             val schedulesJson = matched["schedules"]?.jsonArray?.toString() ?: "[]"
@@ -257,11 +281,13 @@ class VeeraSecureClient(
                 isLocked = isLocked,
                 blockedPackages = blocked,
                 alwaysAllowedPackages = alwaysAllowed,
+                blockedDomains = blockedDomains,
                 schedulesJson = schedulesJson,
                 screenMirrorActive = screenMirrorActive,
                 cameraActive = cameraActive,
                 cameraFacing = cameraFacing,
-                audioActive = audioActive
+                audioActive = audioActive,
+                parentName = parentName
             )
         }.getOrNull()
     }

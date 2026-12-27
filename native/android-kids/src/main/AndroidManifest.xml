@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -8,6 +11,9 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -18,25 +24,31 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Visible launcher app; enforces HTTPS/WSS only (no cleartext HTTP traffic) -->
+    <!-- Required on Android 11+ to detect when both Veera Parent and Veera Kids are installed -->
+    <queries>
+        <package android:name="com.veera.parental" />
+    </queries>
+
+    <!-- Visible launcher app; enforces HTTPS/WSS only (no cleartext HTTP traffic, no stealth mode) -->
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
-        android:label="Veera Kids"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- Real-time app blocking & downtime schedules via AccessibilityService -->
+        <!-- Real-time app blocking, Focus Mode & downtime schedules via AccessibilityService -->
         <service
             android:name=".services.VeeraAppBlockerService"
             android:exported="false"
@@ -53,7 +65,7 @@
         <service
             android:name=".services.VeeraNotificationService"
             android:exported="false"
-            android:label="Veera Notification Monitor"
+            android:label="@string/notification_listener_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -78,11 +90,11 @@
             android:exported="false"
             android:foregroundServiceType="camera|microphone" />
 
-        <!-- Standard visible Device Admin for optional anti-uninstall protection -->
+        <!-- Standard visible Device Admin for optional anti-uninstall protection & lock -->
         <receiver
             android:name=".services.VeeraDeviceAdminReceiver"
             android:exported="true"
-            android:label="Veera Kids Admin Protection"
+            android:label="@string/device_admin_label"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
                 android:name="android.app.device_admin"

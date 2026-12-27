@@ -8,9 +8,9 @@ import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Enforces real-time app blocking policies and Downtime schedules synced from
- * Veera Parental Control. When a blocked app launches in the foreground, it
- * returns to the Home screen without reading window text or passwords.
+ * Enforces real-time app blocking policies, Focus Mode, and Downtime schedules synced from
+ * Veera Parental Control. When a restricted app launches in the foreground, it returns to
+ * the Home screen without reading window text, URLs, or passwords.
  */
 class VeeraAppBlockerService : AccessibilityService() {
 
@@ -22,16 +22,22 @@ class VeeraAppBlockerService : AccessibilityService() {
         var isDeviceLocked: Boolean = false
 
         @Volatile
+        var isFocusModeActive: Boolean = false
+
+        @Volatile
         var schedulesJson: String = "[]"
 
         private val systemSafePackages = setOf(
             "com.veera.kids",
+            "com.veera.parental",
             "com.android.dialer",
             "com.google.android.dialer",
             "com.android.emergency",
             "com.google.android.apps.messaging",
             "com.android.settings",
-            "com.android.systemui"
+            "com.android.systemui",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller"
         )
 
         fun updatePolicy(
@@ -47,17 +53,22 @@ class VeeraAppBlockerService : AccessibilityService() {
             isDeviceLocked = locked
             schedulesJson = schedules
         }
+
+        fun setFocusMode(enabled: Boolean) {
+            isFocusModeActive = enabled
+        }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // Hydrate cached policy so blocking works immediately after reboot
+        // Hydrate cached policy so blocking & Focus Mode work immediately after reboot
         updatePolicy(
             blocked = VeeraPrefs.getBlockedPackages(this),
             alwaysAllowed = VeeraPrefs.getAllowedPackages(this),
             locked = VeeraPrefs.isLocked(this),
             schedules = VeeraPrefs.getSchedulesJson(this)
         )
+        isFocusModeActive = VeeraPrefs.isFocusModeEnabled(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -70,6 +81,7 @@ class VeeraAppBlockerService : AccessibilityService() {
         if (packageName.contains("launcher", ignoreCase = true)) return
 
         val shouldBlock = isDeviceLocked ||
+            isFocusModeActive ||
             packageName in blockedPackages ||
             isInsideDowntimeWindow(schedulesJson)
 
