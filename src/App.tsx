@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import { useVeeraSync } from './hooks/useVeeraSync';
 import { VeeraLogo } from './components/shared/VeeraLogo';
 import { BindDeviceModal } from './components/shared/BindDeviceModal';
+import { ParentAuthScreen } from './components/shared/ParentAuthScreen';
 import { ParentApp } from './components/parent/ParentApp';
 import { VeeraKidsApp } from './components/kids/VeeraKidsApp';
 import {
@@ -37,6 +38,10 @@ export default function App() {
     screenFrames,
     cameraFrames,
     ringPulseAt,
+    guardianUser,
+    loginWithEmail,
+    registerWithEmail,
+    logoutGuardian,
     sendAction,
     authorizedFetch,
     sendScreenFrame,
@@ -84,7 +89,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await signOutParent();
+    logoutGuardian();
+    await signOutParent().catch(() => undefined);
   };
 
   return (
@@ -246,7 +252,7 @@ export default function App() {
           <div className="flex flex-col lg:flex-row items-start justify-center gap-8">
             <div className="w-full max-w-[440px] min-w-0 flex flex-col items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Veera Parental Control
+                Parental Control · Windows &amp; Android
               </span>
               <ParentApp
                 state={state}
@@ -260,6 +266,7 @@ export default function App() {
                 cameraFrames={cameraFrames}
                 quotaExceeded={quotaExceeded}
                 cloudUser={cloudUser}
+                guardianUser={guardianUser}
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
                 onSwitchToKids={() => setMode('kids')}
@@ -275,7 +282,7 @@ export default function App() {
 
             <div className="w-full max-w-[410px] lg:sticky lg:top-22 flex flex-col items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Veera Kids
+                Veera Kids · Android
               </span>
               <VeeraKidsApp
                 device={activeDevice}
@@ -290,28 +297,35 @@ export default function App() {
             </div>
           </div>
         ) : mode === 'parent' ? (
-          <ParentApp
-            state={state}
-            activeDevice={activeDevice}
-            activeTab={parentTab}
-            onSelectTab={setParentTab}
-            onOpenBind={() => setBindOpen(true)}
-            onAction={sendAction}
-            authorizedFetch={authorizedFetch}
-            screenFrames={screenFrames}
-            cameraFrames={cameraFrames}
-            quotaExceeded={quotaExceeded}
-            cloudUser={cloudUser}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onSwitchToKids={() => setMode('kids')}
-            onCloudSyncZone={
-              cloudUser ? (z) => syncGeofenceToCloud(cloudUser, z).catch(console.error) : undefined
-            }
-            onCloudSyncPolicy={
-              cloudUser ? (p) => syncAppPolicyToCloud(cloudUser, p).catch(console.error) : undefined
-            }
-          />
+          guardianUser ? (
+            <ParentApp
+              state={state}
+              activeDevice={activeDevice}
+              activeTab={parentTab}
+              onSelectTab={setParentTab}
+              onOpenBind={() => setBindOpen(true)}
+              onAction={sendAction}
+              authorizedFetch={authorizedFetch}
+              screenFrames={screenFrames}
+              cameraFrames={cameraFrames}
+              quotaExceeded={quotaExceeded}
+              cloudUser={cloudUser}
+              guardianUser={guardianUser}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onSwitchToKids={() => setMode('kids')}
+              onCloudSyncZone={
+                cloudUser ? (z) => syncGeofenceToCloud(cloudUser, z).catch(console.error) : undefined
+              }
+              onCloudSyncPolicy={
+                cloudUser ? (p) => syncAppPolicyToCloud(cloudUser, p).catch(console.error) : undefined
+              }
+            />
+          ) : (
+            <div className="py-4">
+              <ParentAuthScreen onLogin={loginWithEmail} onRegister={registerWithEmail} />
+            </div>
+          )
         ) : (
           <div className="py-2 flex justify-center">
             <VeeraKidsApp

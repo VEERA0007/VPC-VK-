@@ -29,7 +29,7 @@ import {
 import { ParentFamilyTab } from './ParentFamilyTab';
 import { ParentMyTab } from './ParentMyTab';
 import type { ChildDevice, FamilyState, ParentNavTab, ParentTab } from '../../types/veera';
-import type { LiveFrameMap } from '../../hooks/useVeeraSync';
+import type { GuardianUser, LiveFrameMap } from '../../hooks/useVeeraSync';
 
 const SUB_VIEW_TITLES: Partial<Record<ParentTab, string>> = {
   monitor: 'Remote Monitoring',
@@ -66,6 +66,7 @@ interface ParentAppProps {
   cameraFrames: LiveFrameMap;
   quotaExceeded: boolean;
   cloudUser: User | null;
+  guardianUser?: GuardianUser | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSwitchToKids?: () => void;
@@ -101,6 +102,7 @@ export function ParentApp({
   cameraFrames,
   quotaExceeded,
   cloudUser,
+  guardianUser,
   onSignIn,
   onSignOut,
   onSwitchToKids,
@@ -166,6 +168,7 @@ export function ParentApp({
             state={state}
             activeDevice={activeDevice}
             cloudUser={cloudUser}
+            guardianUser={guardianUser}
             onSelectDevice={(id) => void onAction({ type: 'device:select', deviceId: id })}
             onNavigate={onSelectTab}
             onOpenBind={onOpenBind}
@@ -178,6 +181,7 @@ export function ParentApp({
             state={state}
             activeDevice={activeDevice}
             cloudUser={cloudUser}
+            guardianUser={guardianUser}
             onSignIn={onSignIn}
             onSignOut={onSignOut}
             onSelectDevice={(id) => void onAction({ type: 'device:select', deviceId: id })}

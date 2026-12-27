@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   createSlidingWindowLimiter,
   extractBearerToken,
+  hashPassword,
   isSameOriginRequest,
   isValidImageDataUrl,
+  normalizeEmail,
   signSessionToken,
   timingSafeStringEqual,
+  verifyPassword,
   verifySessionToken,
 } from './security';
 
@@ -87,4 +90,20 @@ test('createSlidingWindowLimiter enforces per-key limits and resets after window
 
   // Window slides forward past oldest hit
   assert.equal(limiter.check('ip-a', t0 + 10_001).allowed, true);
+});
+
+test('normalizeEmail validates and lowercases email addresses', () => {
+  assert.equal(normalizeEmail('  Parent@Example.COM '), 'parent@example.com');
+  assert.equal(normalizeEmail('not-an-email'), null);
+  assert.equal(normalizeEmail(''), null);
+  assert.equal(normalizeEmail(123), null);
+});
+
+test('hashPassword and verifyPassword use salted scrypt and reject wrong passwords', () => {
+  const hash1 = hashPassword('VeeraSafe#2026');
+  const hash2 = hashPassword('VeeraSafe#2026');
+  assert.notEqual(hash1, hash2); // unique random salt per hash
+  assert.equal(verifyPassword('VeeraSafe#2026', hash1), true);
+  assert.equal(verifyPassword('WrongPassword', hash1), false);
+  assert.equal(verifyPassword('VeeraSafe#2026', 'malformed'), false);
 });

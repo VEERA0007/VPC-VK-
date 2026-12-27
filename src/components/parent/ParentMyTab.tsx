@@ -18,6 +18,7 @@ import {
 import type { User } from 'firebase/auth';
 import { Avatar } from '../shared/Avatar';
 import { Toggle } from '../shared/Toggle';
+import type { GuardianUser } from '../../hooks/useVeeraSync';
 import type { ChildDevice, FamilyState, ParentTab } from '../../types/veera';
 
 type ActiveSheet =
@@ -33,6 +34,7 @@ interface ParentMyTabProps {
   state: FamilyState;
   activeDevice: ChildDevice;
   cloudUser: User | null;
+  guardianUser?: GuardianUser | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onSelectDevice: (deviceId: string) => void;
@@ -77,6 +79,7 @@ export function ParentMyTab({
   state,
   activeDevice,
   cloudUser,
+  guardianUser,
   onSignIn,
   onSignOut,
   onSelectDevice,
@@ -98,8 +101,8 @@ export function ParentMyTab({
     appVersion: 'V2.9.1.1',
   };
 
-  const displayName = cloudUser?.displayName || state.parentName || 'Family';
-  const displayEmail = cloudUser?.email || 'veera.official1997@gmail.com';
+  const displayName = guardianUser?.displayName || cloudUser?.displayName || state.parentName || 'Family';
+  const displayEmail = guardianUser?.email || cloudUser?.email || 'veera.official1997@gmail.com';
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -265,9 +268,9 @@ export function ParentMyTab({
             {sheet === 'settings' && (
               <div className="space-y-3">
                 <p className="text-xs text-slate-600">
-                  All Veera Parental Control features are unlocked for your family with zero subscriptions required.
+                  Signed in with your shared Veera Parental Control email account (same view on Windows &amp; Android). No subscriptions required.
                 </p>
-                {cloudUser ? (
+                {guardianUser || cloudUser ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -277,7 +280,7 @@ export function ParentMyTab({
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
-                    Sign Out ({cloudUser.email})
+                    Sign Out ({guardianUser?.email || cloudUser?.email})
                   </button>
                 ) : (
                   <button

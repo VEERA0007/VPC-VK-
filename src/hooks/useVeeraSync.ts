@@ -9,6 +9,12 @@ export interface LiveFrameMap {
   };
 }
 
+export interface GuardianUser {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
 export function useVeeraSync() {
   const [state, setState] = useState<FamilyState>(() => createInitialFamilyState());
   const [loading, setLoading] = useState(true);
@@ -18,6 +24,7 @@ export function useVeeraSync() {
   const [screenFrames, setScreenFrames] = useState<LiveFrameMap>({});
   const [cameraFrames, setCameraFrames] = useState<LiveFrameMap>({});
   const [ringPulseAt, setRingPulseAt] = useState<number>(0);
+  const [guardianUser, setGuardianUser] = useState<GuardianUser | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -235,6 +242,84 @@ export function useVeeraSync() {
 
   const clearSosBanner = useCallback(() => setLatestSos(null), []);
 
+  const loginWithEmail = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'VeeraClient',
+          },
+          body: JSON.stringify({ email, password }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          token?: string;
+          expiresAt?: number;
+          user?: GuardianUser;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.token || !json.user) {
+          return { ok: false, error: json.error || 'Invalid email or password.' };
+        }
+        sessionTokenRef.current = json.token;
+        sessionExpiresAtRef.current =
+          typeof json.expiresAt === 'number' ? json.expiresAt : Date.now() + 3_600_000;
+        setGuardianUser(json.user);
+        void fetchInitialState();
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while signing in.' };
+      }
+    },
+    [fetchInitialState]
+  );
+
+  const registerWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      displayName: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'VeeraClient',
+          },
+          body: JSON.stringify({ email, password, displayName }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          token?: string;
+          expiresAt?: number;
+          user?: GuardianUser;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.token || !json.user) {
+          return { ok: false, error: json.error || 'Could not create account.' };
+        }
+        sessionTokenRef.current = json.token;
+        sessionExpiresAtRef.current =
+          typeof json.expiresAt === 'number' ? json.expiresAt : Date.now() + 3_600_000;
+        setGuardianUser(json.user);
+        void fetchInitialState();
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while creating account.' };
+      }
+    },
+    [fetchInitialState]
+  );
+
+  const logoutGuardian = useCallback(() => {
+    setGuardianUser(null);
+    sessionTokenRef.current = null;
+    sessionExpiresAtRef.current = 0;
+  }, []);
+
   return {
     state,
     loading,
@@ -244,6 +329,10 @@ export function useVeeraSync() {
     screenFrames,
     cameraFrames,
     ringPulseAt,
+    guardianUser,
+    loginWithEmail,
+    registerWithEmail,
+    logoutGuardian,
     sendAction,
     authorizedFetch,
     sendScreenFrame,

@@ -15,10 +15,13 @@ import {
 import {
   createSlidingWindowLimiter,
   extractBearerToken,
+  hashPassword,
   isSameOriginRequest,
   isValidImageDataUrl,
+  normalizeEmail,
   signSessionToken,
   timingSafeStringEqual,
+  verifyPassword,
   verifySessionToken,
 } from './src/utils/security';
 import { analyzeMessageRisk, generateSafetyBriefing } from './src/server/gemini';
@@ -36,6 +39,34 @@ const SESSION_SECRET =
     : crypto.randomBytes(32).toString('hex');
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STATE_FILE = path.join(DATA_DIR, 'veera-state.json');
+const USERS_FILE = path.join(DATA_DIR, 'veera-users.json');
+
+interface GuardianAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+function loadUsers(): GuardianAccount[] {
+  try {
+    if (fs.existsSync(USERS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8')) as GuardianAccount[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (err) {
+    console.warn('Could not read saved guardian accounts:', err);
+  }
+  return [];
+}
+
+function saveUsers(list: GuardianAccount[]): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(USERS_FILE, JSON.stringify(list, null, 2), 'utf-8');
+}
+
+let users: GuardianAccount[] = loadUsers();
 
 const authLimiter = createSlidingWindowLimiter(30, 60_000);
 const actionLimiter = createSlidingWindowLimiter(120, 60_000);
@@ -981,7 +1012,127 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', devices: state.devices.length, updatedAt: state.updatedAt });
 });
 
-// Issues a short-lived signed session token held strictly in browser memory
+// Returns whether any guardian email/password account exists (never exposes emails or hashes)
+app.get('/api/auth/status', (req, res) => {
+  if (
+    !isSameOriginRequest(
+      req.headers.origin,
+      req.headers.host,
+      req.headers['x-forwarded-host'] as string | undefined
+    )
+  ) {
+    res.status(403).json({ ok: false, error: 'Cross-origin request denied.' });
+    return;
+  }
+  res.json({ ok: true, hasAccounts: users.length > 0 });
+});
+
+// Registers a guardian email + password account using salted scrypt hashing
+app.post('/api/auth/register', (req, res) => {
+  if (
+    !isSameOriginRequest(
+      req.headers.origin,
+      req.headers.host,
+      req.headers['x-forwarded-host'] as string | undefined
+    )
+  ) {
+    res.status(403).json({ ok: false, error: 'Cross-origin request denied.' });
+    return;
+  }
+  if (req.headers['x-requested-with'] !== 'VeeraClient') {
+    res.status(403).json({ ok: false, error: 'Missing required client verification header.' });
+    return;
+  }
+  const rate = authLimiter.check(getClientKey(req));
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+    res.status(429).json({ ok: false, error: 'Too many requests. Please wait a moment.' });
+    return;
+  }
+  const email = normalizeEmail(req.body?.email);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const displayNameRaw = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+  const displayName = displayNameRaw.slice(0, 60) || 'Family';
+
+  if (!email) {
+    res.status(400).json({ ok: false, error: 'Enter a valid email address.' });
+    return;
+  }
+  if (password.length < 8 || password.length > 128) {
+    res.status(400).json({ ok: false, error: 'Password must be at least 8 characters.' });
+    return;
+  }
+  if (users.some((u) => u.email === email)) {
+    res.status(409).json({ ok: false, error: 'An account with this email already exists. Please sign in.' });
+    return;
+  }
+
+  const account: GuardianAccount = {
+    id: crypto.randomUUID(),
+    email,
+    displayName,
+    passwordHash: hashPassword(password),
+    createdAt: new Date().toISOString(),
+  };
+  users.push(account);
+  saveUsers(users);
+
+  // Sync display name into the shared family profile
+  state.parentName = account.displayName;
+  broadcastState();
+
+  const { token, payload } = signSessionToken(SESSION_SECRET, { sid: account.id });
+  res.status(201).json({
+    ok: true,
+    token,
+    expiresAt: payload.exp,
+    user: { id: account.id, email: account.email, displayName: account.displayName },
+  });
+});
+
+// Signs in a guardian on Windows or Android Parental Control using email + password
+app.post('/api/auth/login', (req, res) => {
+  if (
+    !isSameOriginRequest(
+      req.headers.origin,
+      req.headers.host,
+      req.headers['x-forwarded-host'] as string | undefined
+    )
+  ) {
+    res.status(403).json({ ok: false, error: 'Cross-origin request denied.' });
+    return;
+  }
+  if (req.headers['x-requested-with'] !== 'VeeraClient') {
+    res.status(403).json({ ok: false, error: 'Missing required client verification header.' });
+    return;
+  }
+  const rate = authLimiter.check(getClientKey(req));
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+    res.status(429).json({ ok: false, error: 'Too many login attempts. Please wait a moment.' });
+    return;
+  }
+  const email = normalizeEmail(req.body?.email);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!email || !password) {
+    res.status(400).json({ ok: false, error: 'Enter both email and password.' });
+    return;
+  }
+  const account = users.find((u) => u.email === email);
+  if (!account || !verifyPassword(password, account.passwordHash)) {
+    res.status(401).json({ ok: false, error: 'Invalid email or password.' });
+    return;
+  }
+  const { token, payload } = signSessionToken(SESSION_SECRET, { sid: account.id });
+  res.json({
+    ok: true,
+    token,
+    expiresAt: payload.exp,
+    user: { id: account.id, email: account.email, displayName: account.displayName },
+  });
+});
+
+// Issues a short-lived signed session token held strictly in browser memory (for paired companion preview)
 app.post('/api/auth/session', (req, res) => {
   if (
     !isSameOriginRequest(

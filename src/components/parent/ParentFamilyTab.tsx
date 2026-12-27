@@ -2,12 +2,14 @@ import { Bell, ChevronRight, MapPin, Plus, ShieldCheck, Smartphone, Sparkles } f
 import type { User } from 'firebase/auth';
 import { Avatar } from '../shared/Avatar';
 import { ParentChatView } from './ParentAlertsChatView';
+import type { GuardianUser } from '../../hooks/useVeeraSync';
 import type { ChildDevice, FamilyState, ParentTab } from '../../types/veera';
 
 interface ParentFamilyTabProps {
   state: FamilyState;
   activeDevice: ChildDevice;
   cloudUser: User | null;
+  guardianUser?: GuardianUser | null;
   onSelectDevice: (deviceId: string) => void;
   onNavigate: (tab: ParentTab) => void;
   onOpenBind: () => void;
@@ -18,13 +20,14 @@ export function ParentFamilyTab({
   state,
   activeDevice,
   cloudUser,
+  guardianUser,
   onSelectDevice,
   onNavigate,
   onOpenBind,
   onAction,
 }: ParentFamilyTabProps) {
-  const guardianName = cloudUser?.displayName || state.parentName || 'Family Guardian';
-  const guardianEmail = cloudUser?.email || 'veera.official1997@gmail.com';
+  const guardianName = guardianUser?.displayName || cloudUser?.displayName || state.parentName || 'Family Guardian';
+  const guardianEmail = guardianUser?.email || cloudUser?.email || 'veera.official1997@gmail.com';
 
   return (
     <div className="bg-[#F4F6FB] pb-5 space-y-4">
