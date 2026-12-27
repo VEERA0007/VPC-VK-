@@ -5,6 +5,7 @@ import {
   extractBearerToken,
   hashPassword,
   isSameOriginRequest,
+  isValidAudioChunk,
   isValidImageDataUrl,
   normalizeEmail,
   signSessionToken,
@@ -106,4 +107,11 @@ test('hashPassword and verifyPassword use salted scrypt and reject wrong passwor
   assert.equal(verifyPassword('VeeraSafe#2026', hash1), true);
   assert.equal(verifyPassword('WrongPassword', hash1), false);
   assert.equal(verifyPassword('VeeraSafe#2026', 'malformed'), false);
+});
+
+test('isValidAudioChunk accepts bounded base64 PCM chunks and rejects invalid input', () => {
+  assert.equal(isValidAudioChunk('AAAA////0000===='), true);
+  assert.equal(isValidAudioChunk(''), false);
+  assert.equal(isValidAudioChunk('not-valid-base64!@#'), false);
+  assert.equal(isValidAudioChunk('AAAA', 2), false);
 });

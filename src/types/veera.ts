@@ -296,6 +296,8 @@ export interface WsServerMessage {
     | 'state:sync'
     | 'screen:frame'
     | 'camera:frame'
+    | 'audio:chunk'
+    | 'webrtc:signal'
     | 'ring:pulse'
     | 'sos:alert'
     | 'toast';

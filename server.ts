@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createInitialFamilyState, LOCATION_PRESETS } from './src/data/seed';
 import { evaluateGeofenceTransitions } from './src/utils/geofence';
 import {
+  classifyNotificationRisk,
   generatePairingCode,
   normalizePairingCode,
   sanitizeDomain,
@@ -17,6 +18,7 @@ import {
   extractBearerToken,
   hashPassword,
   isSameOriginRequest,
+  isValidAudioChunk,
   isValidImageDataUrl,
   normalizeEmail,
   signSessionToken,
@@ -254,15 +256,29 @@ function updateDeviceLocation(
   device: ChildDevice,
   lat: number,
   lng: number,
-  address: string
+  address: string,
+  speedKmh = 0
 ): void {
   const nowIso = new Date().toISOString();
-  device.location = { lat, lng, address, timestamp: nowIso, speedKmh: 0 };
+  const safeSpeed = Number.isFinite(speedKmh) ? Math.max(0, Math.min(240, Math.round(speedKmh))) : 0;
+  device.location = { lat, lng, address, timestamp: nowIso, speedKmh: safeSpeed };
   device.lastSeen = nowIso;
   device.locationHistory = [
     ...device.locationHistory,
-    { lat, lng, address, timestamp: nowIso },
-  ].slice(-25);
+    { lat, lng, address, timestamp: nowIso, speedKmh: safeSpeed },
+  ].slice(-40);
+
+  const dd = device.features?.drivingDetection;
+  if (dd?.enabled && safeSpeed > dd.speedLimitKmh) {
+    pushAlert({
+      deviceId: device.id,
+      deviceName: device.name,
+      kind: 'system',
+      severity: 'warning',
+      title: `Speed alert: ${safeSpeed} km/h`,
+      detail: `${device.childName}'s device exceeded the ${dd.speedLimitKmh} km/h driving limit at ${address}.`,
+    });
+  }
 
   const { currentZoneIds, transitions } = evaluateGeofenceTransitions(
     { lat, lng },
@@ -569,11 +585,200 @@ function handleAction(action: Record<string, unknown>): {
       if (!device) return { ok: false, error: 'Device not found' };
       const lat = Number(action.lat);
       const lng = Number(action.lng);
+      const speedKmh = Number(action.speedKmh || 0);
       const address = String(action.address || 'Updated GPS fix').slice(0, 140);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
         return { ok: false, error: 'Invalid coordinates' };
       }
-      updateDeviceLocation(device, lat, lng, address);
+      updateDeviceLocation(device, lat, lng, address, speedKmh);
+      broadcastState();
+      return { ok: true };
+    }
+
+    case 'device:telemetry': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      device.online = true;
+      device.lastSeen = new Date().toISOString();
+      if (typeof action.battery === 'number' && Number.isFinite(action.battery)) {
+        device.battery = Math.max(0, Math.min(100, Math.round(action.battery)));
+      }
+      if (typeof action.charging === 'boolean') {
+        device.charging = action.charging;
+      }
+      if (action.network === 'Wi-Fi' || action.network === '5G' || action.network === 'LTE') {
+        device.network = action.network;
+      }
+      if (typeof action.model === 'string' && action.model.trim()) {
+        device.model = action.model.trim().slice(0, 60);
+      }
+      if (typeof action.osVersion === 'string' && action.osVersion.trim()) {
+        device.osVersion = action.osVersion.trim().slice(0, 40);
+      }
+      if (typeof action.totalUsedMinutesToday === 'number' && Number.isFinite(action.totalUsedMinutesToday)) {
+        device.totalUsedMinutesToday = Math.max(0, Math.min(1440, Math.round(action.totalUsedMinutesToday)));
+      }
+      if (Array.isArray(action.appUsage)) {
+        for (const item of action.appUsage.slice(0, 60)) {
+          if (!item || typeof item !== 'object') continue;
+          const row = item as Record<string, unknown>;
+          const pkg = String(row.packageName || '').trim().slice(0, 120);
+          const mins = Number(row.usedMinutesToday || 0);
+          const appName = String(row.name || '').trim().slice(0, 48);
+          if (!pkg) continue;
+          const existing = device.apps.find((a) => a.packageName === pkg);
+          if (existing) {
+            if (Number.isFinite(mins)) {
+              existing.usedMinutesToday = Math.max(0, Math.min(1440, Math.round(mins)));
+            }
+            existing.lastOpened = new Date().toISOString();
+          } else if (appName) {
+            const safeId = pkg.replace(/[^a-zA-Z0-9_-]/g, '_').slice(-32);
+            device.apps.push({
+              id: safeId,
+              name: appName,
+              packageName: pkg,
+              category: 'Utilities',
+              color: '#3662F5',
+              bgTint: '#EBF2FF',
+              initials: appName.slice(0, 2).toUpperCase(),
+              usedMinutesToday: Number.isFinite(mins) ? Math.max(0, Math.min(1440, Math.round(mins))) : 0,
+              dailyLimitMinutes: 0,
+              blocked: false,
+              alwaysAllowed: false,
+              lastOpened: new Date().toISOString(),
+              ageRating: 'Everyone',
+              pendingApproval: true,
+            });
+            pushAlert({
+              deviceId: device.id,
+              deviceName: device.name,
+              kind: 'new_app',
+              severity: 'warning',
+              title: `New app detected: ${appName}`,
+              detail: `Installed on ${device.name}. Approve or block it in App Management.`,
+            });
+          }
+        }
+      }
+      broadcastState();
+      return { ok: true };
+    }
+
+    case 'notification:ingest': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      const appName = String(action.appName || 'App').trim().slice(0, 48);
+      const packageName = String(action.packageName || '').trim().slice(0, 120);
+      const sender = String(action.sender || appName).trim().slice(0, 64);
+      const preview = String(action.preview || '').trim().slice(0, 240);
+      if (!preview) return { ok: false, error: 'Notification preview is empty' };
+      const risk = classifyNotificationRisk(appName, sender, preview);
+      const matchedApp = device.apps.find((a) => a.packageName === packageName);
+      const entry = {
+        id: `nt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        deviceId: device.id,
+        appId: matchedApp?.id || packageName || 'system',
+        appName,
+        sender,
+        preview,
+        timestamp: new Date().toISOString(),
+        flagged: risk.flagged,
+        flagReason: risk.flagReason,
+        read: false,
+      };
+      // Auto-prune notifications older than 48 hours for privacy
+      const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+      state.notifications = [
+        entry,
+        ...state.notifications.filter((n) => Date.parse(n.timestamp) >= cutoffMs),
+      ].slice(0, 100);
+      if (risk.flagged) {
+        pushAlert({
+          deviceId: device.id,
+          deviceName: device.name,
+          kind: 'system',
+          severity: 'warning',
+          title: `Flagged notification in ${appName}`,
+          detail: `${risk.flagReason ?? 'Safety review recommended'}: "${preview.slice(0, 80)}"`,
+        });
+      }
+      broadcastState();
+      return { ok: true, data: entry };
+    }
+
+    case 'call_sms:ingest': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      ensureDefaults(state);
+      const kind = action.kind === 'call' ? 'call' : 'sms';
+      const direction =
+        action.direction === 'out' || action.direction === 'missed' ? action.direction : 'in';
+      const contact = String(action.contact || 'Unknown').trim().slice(0, 64);
+      const summary = String(action.summary || '').trim().slice(0, 200);
+      if (!summary) return { ok: false, error: 'Log summary is required' };
+      const risk = classifyNotificationRisk(kind.toUpperCase(), contact, summary);
+      const entry = {
+        id: `cs-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        kind: kind as 'call' | 'sms',
+        contact,
+        summary,
+        direction: direction as 'in' | 'out' | 'missed',
+        timestamp: new Date().toISOString(),
+        flagged: risk.flagged,
+      };
+      device.callsAndSms = [entry, ...(device.callsAndSms ?? [])].slice(0, 100);
+      if (risk.flagged) {
+        pushAlert({
+          deviceId: device.id,
+          deviceName: device.name,
+          kind: 'system',
+          severity: 'warning',
+          title: `Flagged ${kind.toUpperCase()} from ${contact}`,
+          detail: `${risk.flagReason ?? 'Safety review recommended'}: "${summary.slice(0, 80)}"`,
+        });
+      }
+      broadcastState();
+      return { ok: true, data: entry };
+    }
+
+    case 'browsing:ingest': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      ensureDefaults(state);
+      const domain = sanitizeDomain(String(action.domain || ''));
+      if (!domain) return { ok: false, error: 'Invalid domain' };
+      const title = String(action.title || domain).trim().slice(0, 120);
+      const isBlocked = device.blockedDomains.some(
+        (b) => domain === b || domain.endsWith(`.${b}`)
+      );
+      const entry = {
+        id: `br-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        domain,
+        title,
+        timestamp: new Date().toISOString(),
+        blocked: isBlocked || Boolean(action.blocked),
+      };
+      device.browsingHistory = [entry, ...(device.browsingHistory ?? [])].slice(0, 100);
+      if (entry.blocked) {
+        pushAlert({
+          deviceId: device.id,
+          deviceName: device.name,
+          kind: 'web_filter',
+          severity: 'warning',
+          title: `Blocked website: ${domain}`,
+          detail: `${device.childName} attempted to visit restricted domain ${domain}.`,
+        });
+      }
+      broadcastState();
+      return { ok: true, data: entry };
+    }
+
+    case 'device:unpair': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      if (state.devices.length <= 1) {
+        return { ok: false, error: 'Keep at least one device in your family workspace.' };
+      }
+      state.devices = state.devices.filter((d) => d.id !== device.id);
+      if (state.activeDeviceId === device.id) {
+        state.activeDeviceId = state.devices[0].id;
+      }
       broadcastState();
       return { ok: true };
     }
@@ -993,6 +1198,58 @@ wss.on('connection', (socket, req) => {
               if (client !== socket && client.readyState === WebSocket.OPEN) {
                 client.send(outbound);
               }
+            }
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'audio:chunk') {
+        const deviceId = String(msg.deviceId || '');
+        const sampleRate = Math.min(48_000, Math.max(8_000, Math.round(Number(msg.sampleRate || 16_000))));
+        if (deviceId && isValidAudioChunk(msg.pcmBase64, 120_000)) {
+          const d = getDevice(deviceId);
+          if (d && d.monitoring.audioActive) {
+            const outbound = JSON.stringify({
+              type: 'audio:chunk',
+              payload: {
+                deviceId,
+                pcmBase64: msg.pcmBase64,
+                sampleRate,
+                timestamp: new Date().toISOString(),
+              },
+            } satisfies WsServerMessage);
+            for (const client of wss.clients) {
+              if (client !== socket && client.readyState === WebSocket.OPEN) {
+                client.send(outbound);
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'webrtc:signal') {
+        const deviceId = String(msg.deviceId || '');
+        const signalType = String(msg.signalType || '');
+        if (
+          deviceId &&
+          getDevice(deviceId) &&
+          ['offer', 'answer', 'ice'].includes(signalType) &&
+          msg.data !== undefined
+        ) {
+          const outbound = JSON.stringify({
+            type: 'webrtc:signal',
+            payload: {
+              deviceId,
+              signalType,
+              data: msg.data,
+              timestamp: new Date().toISOString(),
+            },
+          } satisfies WsServerMessage);
+          for (const client of wss.clients) {
+            if (client !== socket && client.readyState === WebSocket.OPEN) {
+              client.send(outbound);
             }
           }
         }

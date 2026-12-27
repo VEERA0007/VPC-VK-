@@ -23,11 +23,13 @@ export function useVeeraSync() {
   const [latestSos, setLatestSos] = useState<SafetyAlert | null>(null);
   const [screenFrames, setScreenFrames] = useState<LiveFrameMap>({});
   const [cameraFrames, setCameraFrames] = useState<LiveFrameMap>({});
+  const [audioLevels, setAudioLevels] = useState<Record<string, { level: number; timestamp: string }>>({});
   const [ringPulseAt, setRingPulseAt] = useState<number>(0);
   const [guardianUser, setGuardianUser] = useState<GuardianUser | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   // Session token stays strictly in JS memory (never localStorage/sessionStorage)
   const sessionTokenRef = useRef<string | null>(null);
   const sessionExpiresAtRef = useRef<number>(0);
@@ -147,6 +149,46 @@ export function useVeeraSync() {
                 ...prev,
                 [p.deviceId]: { dataUrl: p.dataUrl, timestamp: p.timestamp },
               }));
+            } else if (msg.type === 'audio:chunk' && msg.payload) {
+              const p = msg.payload as {
+                deviceId: string;
+                pcmBase64: string;
+                sampleRate: number;
+                timestamp: string;
+              };
+              try {
+                const binary = atob(p.pcmBase64);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                const view = new DataView(bytes.buffer);
+                const sampleCount = Math.floor(bytes.byteLength / 2);
+                const float32 = new Float32Array(sampleCount);
+                let sumSq = 0;
+                for (let i = 0; i < sampleCount; i++) {
+                  const s = view.getInt16(i * 2, true) / 32768;
+                  float32[i] = s;
+                  sumSq += s * s;
+                }
+                const rms = sampleCount > 0 ? Math.min(1, Math.sqrt(sumSq / sampleCount) * 4) : 0;
+                setAudioLevels((prev) => ({
+                  ...prev,
+                  [p.deviceId]: { level: rms, timestamp: p.timestamp },
+                }));
+                if (typeof AudioContext !== 'undefined' && sampleCount > 0) {
+                  const ctx = audioCtxRef.current ?? new AudioContext();
+                  audioCtxRef.current = ctx;
+                  if (ctx.state === 'running') {
+                    const buf = ctx.createBuffer(1, sampleCount, p.sampleRate || 16000);
+                    buf.copyToChannel(float32, 0);
+                    const src = ctx.createBufferSource();
+                    src.buffer = buf;
+                    src.connect(ctx.destination);
+                    src.start();
+                  }
+                }
+              } catch {
+                // Ignore invalid PCM chunk
+              }
             } else if (msg.type === 'sos:alert' && msg.payload) {
               setLatestSos(msg.payload as SafetyAlert);
             } else if (msg.type === 'ring:pulse') {
@@ -328,6 +370,7 @@ export function useVeeraSync() {
     latestSos,
     screenFrames,
     cameraFrames,
+    audioLevels,
     ringPulseAt,
     guardianUser,
     loginWithEmail,

@@ -169,3 +169,37 @@ export function sanitizeDomain(input: string): string | null {
   if (!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(trimmed)) return null;
   return trimmed;
 }
+
+const RISK_PATTERNS: Array<{ reason: string; regex: RegExp }> = [
+  {
+    reason: 'Possible self-harm or crisis language',
+    regex: /\b(hurt myself|kill myself|end my life|suicide|want to disappear)\b/i,
+  },
+  {
+    reason: 'Possible grooming or stranger contact',
+    regex: /\b(don'?t tell your parents|keep this secret|send a pic|meet me alone|home alone)\b/i,
+  },
+  {
+    reason: 'Possible bullying or harassment',
+    regex: /\b(nobody likes you|hate you|you'?re ugly|loser|kill yourself|go away forever)\b/i,
+  },
+  {
+    reason: 'Possible phishing or account risk',
+    regex: /\b(free robux|verify your password|bank code|gift card code|claim your prize)\b/i,
+  },
+];
+
+export function classifyNotificationRisk(
+  appName: string,
+  sender: string,
+  preview: string
+): { flagged: boolean; flagReason?: string } {
+  const combined = `${appName} ${sender} ${preview}`.trim();
+  if (!combined) return { flagged: false };
+  for (const rule of RISK_PATTERNS) {
+    if (rule.regex.test(combined)) {
+      return { flagged: true, flagReason: rule.reason };
+    }
+  }
+  return { flagged: false };
+}

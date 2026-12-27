@@ -37,6 +37,7 @@ export default function App() {
     latestSos,
     screenFrames,
     cameraFrames,
+    audioLevels,
     ringPulseAt,
     guardianUser,
     loginWithEmail,
@@ -264,6 +265,7 @@ export default function App() {
                 authorizedFetch={authorizedFetch}
                 screenFrames={screenFrames}
                 cameraFrames={cameraFrames}
+                audioLevels={audioLevels}
                 quotaExceeded={quotaExceeded}
                 cloudUser={cloudUser}
                 guardianUser={guardianUser}
@@ -308,6 +310,7 @@ export default function App() {
               authorizedFetch={authorizedFetch}
               screenFrames={screenFrames}
               cameraFrames={cameraFrames}
+              audioLevels={audioLevels}
               quotaExceeded={quotaExceeded}
               cloudUser={cloudUser}
               guardianUser={guardianUser}

@@ -161,6 +161,14 @@ export function hashPassword(password: string): string {
   return `${salt}:${derived}`;
 }
 
+const BASE64_CHUNK_REGEX = /^[A-Za-z0-9+/=]+$/;
+
+export function isValidAudioChunk(value: unknown, maxLength = 120_000): value is string {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > maxLength) return false;
+  return BASE64_CHUNK_REGEX.test(value);
+}
+
 export function verifyPassword(password: string, storedHash: string): boolean {
   if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
   const parts = storedHash.split(':');

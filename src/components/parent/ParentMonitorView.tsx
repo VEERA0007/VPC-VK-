@@ -20,6 +20,7 @@ interface ParentMonitorViewProps {
   device: ChildDevice;
   screenFrames: LiveFrameMap;
   cameraFrames: LiveFrameMap;
+  audioLevels?: Record<string, { level: number; timestamp: string }>;
   onAction: (action: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -27,29 +28,43 @@ export function ParentMonitorView({
   device,
   screenFrames,
   cameraFrames,
+  audioLevels,
   onAction,
 }: ParentMonitorViewProps) {
   const [snapshotMessage, setSnapshotMessage] = useState<string | null>(null);
   const liveScreenFrame = screenFrames[device.id];
   const liveCameraFrame = cameraFrames[device.id];
+  const liveAudio = audioLevels?.[device.id];
+  const liveAudioFresh = Boolean(
+    liveAudio && Date.now() - Date.parse(liveAudio.timestamp) < 5000
+  );
   const activeApp = device.monitoring.activeAppId
     ? device.apps.find((a) => a.id === device.monitoring.activeAppId) || null
     : null;
   const activeAppBlock = activeApp ? evaluateAppBlockReason(device, activeApp) : { type: 'none' as const };
 
-  const captureSnapshot = () => {
-    const dataUrl = device.monitoring.cameraActive
+  const captureSnapshot = async () => {
+    const kind = device.monitoring.cameraActive ? 'camera' : 'screen';
+    const dataUrl = kind === 'camera'
       ? liveCameraFrame?.dataUrl
       : liveScreenFrame?.dataUrl;
+
+    await onAction({
+      type: 'snapshot:add',
+      deviceId: device.id,
+      kind,
+      caption: `Live ${kind} snapshot from ${device.name}`,
+      dataUrl: dataUrl || undefined,
+    });
 
     if (dataUrl) {
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = `veera-${device.childName.toLowerCase()}-${Date.now()}.jpg`;
       a.click();
-      setSnapshotMessage('Snapshot saved to your downloads.');
+      setSnapshotMessage('Snapshot saved to gallery and downloads.');
     } else {
-      setSnapshotMessage('Live state snapshot captured at ' + new Date().toLocaleTimeString());
+      setSnapshotMessage('Live state snapshot saved to gallery at ' + new Date().toLocaleTimeString());
     }
     setTimeout(() => setSnapshotMessage(null), 2600);
   };
@@ -156,10 +171,10 @@ export function ParentMonitorView({
         </div>
       )}
 
-      {/* Dual Feed Grid: Live Screen Mirror + Side Controls / Remote Camera */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Stacked Feed Layout (fits cleanly inside mobile/phone frame without clipping) */}
+      <div className="flex flex-col gap-4">
         {/* Live Screen Mirror Stage */}
-        <section className="lg:col-span-7 bg-[#0F172A] rounded-2xl p-6 flex flex-col items-center justify-center min-h-[460px]">
+        <section className="bg-[#0F172A] rounded-2xl p-5 flex flex-col items-center justify-center min-h-[420px]">
           {!device.monitoring.screenMirrorActive ? (
             <div className="text-center max-w-xs">
               <MonitorOff className="w-10 h-10 text-slate-500 mx-auto" />
@@ -311,8 +326,8 @@ export function ParentMonitorView({
           )}
         </section>
 
-        {/* Right Column: Remote Camera + One-Way Audio + Session Controls */}
-        <section className="lg:col-span-5 space-y-4">
+        {/* Secondary Controls: Remote Camera + One-Way Audio + Session Controls */}
+        <section className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-5">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-bold text-slate-900">Remote Camera</h3>
@@ -362,23 +377,38 @@ export function ParentMonitorView({
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-bold text-slate-900">One-Way Audio</h3>
               <span className="text-xs font-medium text-slate-500">
-                {device.monitoring.audioActive ? 'Listening' : 'Muted'}
+                {!device.monitoring.audioActive
+                  ? 'Muted'
+                  : liveAudioFresh
+                  ? 'Live stream'
+                  : 'Waiting for mic'}
               </span>
             </div>
 
             <div className="mt-3.5 h-16 rounded-xl bg-slate-50 border border-slate-100 px-4 flex items-center justify-center gap-1.5">
-              {[22, 38, 18, 52, 30, 44, 24, 58, 34, 48, 20, 40, 26, 36, 18].map((h, i) => (
-                <span
-                  key={i}
-                  className={`w-1.5 rounded-full transition-all duration-300 ${
-                    device.monitoring.audioActive ? 'bg-[#4F46E5]' : 'bg-slate-200'
-                  }`}
-                  style={{ height: device.monitoring.audioActive ? `${Math.max(12, h)}%` : '18%' }}
-                />
-              ))}
+              {[0.42, 0.72, 0.35, 0.94, 0.56, 0.84, 0.45, 1, 0.65, 0.88, 0.38, 0.76, 0.5, 0.68, 0.36].map((factor, i) => {
+                const pct = device.monitoring.audioActive
+                  ? liveAudioFresh
+                    ? Math.max(14, Math.round(factor * (liveAudio?.level ?? 0.3) * 100))
+                    : Math.round(18 + factor * 14)
+                  : 18;
+                return (
+                  <span
+                    key={i}
+                    className={`w-1.5 rounded-full transition-all duration-150 ${
+                      device.monitoring.audioActive
+                        ? liveAudioFresh
+                          ? 'bg-[#4F46E5]'
+                          : 'bg-[#818CF8]'
+                        : 'bg-slate-200'
+                    }`}
+                    style={{ height: `${pct}%` }}
+                  />
+                );
+              })}
             </div>
             <p className="mt-2.5 text-xs text-slate-500">
-              Listens safely to surrounding audio when guardian consent is granted on Veera Kids.
+              Streams live 16kHz audio over encrypted WebSocket when microphone permission is granted on Veera Kids (with active Android notification).
             </p>
           </div>
 

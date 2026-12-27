@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -15,7 +16,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.veera.kids.BuildConfig
+import com.veera.kids.data.VeeraPrefs
 import com.veera.kids.network.VeeraSecureClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,26 +25,46 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Foreground GPS service that reports verified coordinates to Veera Parental Control.
+ * Foreground GPS service that reports verified coordinates and speed to Veera Parental Control.
  * Displays a persistent transparent notification so location sharing is always visible.
  */
 class VeeraLocationService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var fusedClient: FusedLocationProviderClient
-    private val secureClient = VeeraSecureClient(BuildConfig.VEERA_SERVER_URL)
+    private var secureClient: VeeraSecureClient? = null
     private var activeDeviceId: String = "kid-arav"
+    private var lastTelemetryAtMs: Long = 0L
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val location = result.lastLocation ?: return
+            val client = secureClient ?: return
+            val speedKmh = if (location.hasSpeed()) location.speed * 3.6 else 0.0
             scope.launch {
-                secureClient.pushLocation(
+                client.pushLocation(
                     deviceId = activeDeviceId,
                     lat = location.latitude,
                     lng = location.longitude,
-                    address = "Live GPS (${String.format("%.4f", location.latitude)}, ${String.format("%.4f", location.longitude)})"
+                    address = "Live GPS (${String.format("%.4f", location.latitude)}, ${String.format("%.4f", location.longitude)})",
+                    speedKmh = speedKmh
                 )
+                // Also sync battery & UsageStats telemetry roughly every 60 seconds
+                val now = System.currentTimeMillis()
+                if (now - lastTelemetryAtMs >= 60_000L) {
+                    lastTelemetryAtMs = now
+                    val snap = VeeraUsageReporter.collect(this@VeeraLocationService)
+                    client.pushTelemetry(
+                        deviceId = activeDeviceId,
+                        battery = snap.battery,
+                        charging = snap.charging,
+                        network = snap.network,
+                        model = snap.model,
+                        osVersion = snap.osVersion,
+                        totalUsedMinutesToday = snap.totalUsedMinutesToday,
+                        appUsage = snap.appUsage
+                    )
+                }
             }
         }
     }
@@ -51,16 +72,26 @@ class VeeraLocationService : Service() {
     override fun onCreate() {
         super.onCreate()
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
-        startForeground(101, buildNotification())
+        secureClient = VeeraSecureClient(VeeraPrefs.getServerUrl(this))
+        activeDeviceId = VeeraPrefs.getDeviceId(this)
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } else {
+            startForeground(101, notification)
+        }
     }
 
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        activeDeviceId = intent?.getStringExtra("deviceId") ?: activeDeviceId
+        activeDeviceId = intent?.getStringExtra("deviceId") ?: VeeraPrefs.getDeviceId(this)
+        secureClient?.updateBaseUrl(VeeraPrefs.getServerUrl(this))
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 15_000L)
             .setMinUpdateIntervalMillis(10_000L)
             .build()
-        fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+        runCatching {
+            fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+        }
         return START_STICKY
     }
 
@@ -76,15 +107,15 @@ class VeeraLocationService : Service() {
         }
         return Notification.Builder(this, channelId)
             .setContentTitle("Veera Kids Protection Active")
-            .setContentText("Sharing live location with guardian consent.")
+            .setContentText("Sharing live location and app safety status.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .build()
     }
 
     override fun onDestroy() {
-        fusedClient.removeLocationUpdates(locationCallback)
-        secureClient.disconnect()
+        runCatching { fusedClient.removeLocationUpdates(locationCallback) }
+        secureClient?.disconnect()
         scope.cancel()
         super.onDestroy()
     }

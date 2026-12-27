@@ -2,16 +2,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Enforce HTTPS/WSS only — disable cleartext HTTP traffic -->
+    <!-- Visible launcher app; enforces HTTPS/WSS only (no cleartext HTTP traffic) -->
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -29,7 +36,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Real-time app blocking via AccessibilityService -->
+        <!-- Real-time app blocking & downtime schedules via AccessibilityService -->
         <service
             android:name=".services.VeeraAppBlockerService"
             android:exported="false"
@@ -42,16 +49,56 @@
                 android:resource="@xml/veera_accessibility_config" />
         </service>
 
-        <!-- Live screen mirroring foreground service (MediaProjection) -->
+        <!-- Real-time notification monitoring with explicit Notification Access -->
         <service
-            android:name=".services.VeeraScreenMonitorService"
+            android:name=".services.VeeraNotificationService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:label="Veera Notification Monitor"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
-        <!-- Continuous GPS & geofence foreground service -->
+        <!-- Continuous GPS & telemetry foreground service -->
         <service
             android:name=".services.VeeraLocationService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- MediaProjection live screen mirroring foreground service -->
+        <service
+            android:name=".services.VeeraScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- Camera2 + AudioRecord foreground streaming service -->
+        <service
+            android:name=".services.VeeraMediaStreamService"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
+
+        <!-- Standard visible Device Admin for optional anti-uninstall protection -->
+        <receiver
+            android:name=".services.VeeraDeviceAdminReceiver"
+            android:exported="true"
+            android:label="Veera Kids Admin Protection"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/veera_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Restarts visible GPS service after phone reboot when already paired -->
+        <receiver
+            android:name=".services.VeeraBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

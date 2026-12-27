@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyNotificationRisk,
   evaluateAppBlockReason,
   formatMinutes,
   formatPairingCode,
@@ -112,4 +113,16 @@ test('formatMinutes displays readable durations', () => {
   assert.equal(formatMinutes(45), '45m');
   assert.equal(formatMinutes(120), '2h');
   assert.equal(formatMinutes(135), '2h 15m');
+});
+
+test('classifyNotificationRisk flags risky patterns and clears normal messages', () => {
+  const safe = classifyNotificationRisk('Messages', 'Mom', 'Dinner is ready at 6:30 PM');
+  assert.equal(safe.flagged, false);
+
+  const phishing = classifyNotificationRisk('Discord', 'UnknownUser', 'Claim free robux with your password');
+  assert.equal(phishing.flagged, true);
+  assert.ok(phishing.flagReason);
+
+  const secrecy = classifyNotificationRisk('Chat', 'Stranger', 'Keep this secret and don\'t tell your parents');
+  assert.equal(secrecy.flagged, true);
 });

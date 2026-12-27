@@ -348,26 +348,41 @@ export function ParentMyTab({
               <div className="space-y-3">
                 <div className="space-y-1.5 max-h-56 overflow-y-auto">
                   {state.devices.map((d) => (
-                    <button
+                    <div
                       key={d.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectDevice(d.id);
-                        setSheet(null);
-                        onNavigate('overview');
-                      }}
-                      className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left cursor-pointer ${
+                      className={`flex items-center gap-2 p-2.5 rounded-xl ${
                         d.id === activeDevice.id ? 'bg-[#EBF2FF]' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <Avatar src={d.avatarUrl} name={d.childName} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-slate-900 truncate">{d.name}</p>
-                        <p className="text-[11px] text-slate-500 tabular-nums">
-                          {d.battery}% · {d.isLocked ? 'Instant Block ON' : 'Active'}
-                        </p>
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectDevice(d.id);
+                          setSheet(null);
+                          onNavigate('overview');
+                        }}
+                        className="flex items-center gap-3 text-left cursor-pointer min-w-0 flex-1"
+                      >
+                        <Avatar src={d.avatarUrl} name={d.childName} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-slate-900 truncate">{d.name}</p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {d.battery}% · {d.isLocked ? 'Instant Block ON' : 'Active'}
+                          </p>
+                        </div>
+                      </button>
+                      {state.devices.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void onAction({ type: 'device:unpair', deviceId: d.id });
+                          }}
+                          className="px-2 py-1 text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer shrink-0"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
                 <button

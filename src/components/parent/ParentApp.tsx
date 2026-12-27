@@ -64,6 +64,7 @@ interface ParentAppProps {
   authorizedFetch: (input: string, init?: RequestInit) => Promise<Response>;
   screenFrames: LiveFrameMap;
   cameraFrames: LiveFrameMap;
+  audioLevels?: Record<string, { level: number; timestamp: string }>;
   quotaExceeded: boolean;
   cloudUser: User | null;
   guardianUser?: GuardianUser | null;
@@ -100,6 +101,7 @@ export function ParentApp({
   authorizedFetch,
   screenFrames,
   cameraFrames,
+  audioLevels,
   quotaExceeded,
   cloudUser,
   guardianUser,
@@ -196,6 +198,7 @@ export function ParentApp({
             device={activeDevice}
             screenFrames={screenFrames}
             cameraFrames={cameraFrames}
+            audioLevels={audioLevels}
             onAction={onAction}
           />
         );
@@ -363,11 +366,12 @@ export function ParentApp({
               <div className="space-y-3 text-xs text-slate-600">
                 <div className="flex items-center gap-2 text-[#3662F5] font-semibold">
                   <Lightbulb className="w-4 h-4 shrink-0" />
-                  <span>Guardian-consented companion access</span>
+                  <span>Personal APK setup checklist</span>
                 </div>
                 <p>
-                  To open Veera Kids on the child&apos;s device, use the Veera Kids shortcut or launch
-                  it directly with your family pairing code.
+                  Install the <strong>Veera Kids</strong> APK on the Android phone, enter your HTTPS
+                  server URL and 9-digit pairing code, then enable Usage Access, Accessibility,
+                  Notification Access, Location, Camera, Microphone, and optional Device Admin.
                 </p>
                 {onSwitchToKids && (
                   <button

@@ -518,7 +518,7 @@ export function ParentDeviceHome({
             />
             <MenuRow
               icon={Lightbulb}
-              label="Open the Hidden Veera Kids?"
+              label="Veera Kids Setup & Permissions Guide"
               onClick={onOpenHiddenKidsHelp}
             />
           </div>

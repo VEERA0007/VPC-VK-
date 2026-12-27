@@ -6,7 +6,7 @@ namespace VeeraParentalControl;
 /// <summary>
 /// Veera Parental Control for Windows.
 /// Loads the exact same email/password login and parental control view as Android.
-/// Restricts navigation strictly to HTTPS on the configured Veera origin.
+/// Restricts navigation and media permissions strictly to HTTPS on the configured Veera origin.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -26,6 +26,21 @@ public partial class MainWindow : Window
         settings.IsScriptEnabled = true;
         settings.AreDefaultContextMenusEnabled = false;
         settings.AreDevToolsEnabled = false;
+
+        // Grant media permissions only to the configured HTTPS Veera origin
+        ParentalWebView.CoreWebView2.PermissionRequested += (_, args) =>
+        {
+            if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var reqUri) &&
+                reqUri.Scheme == Uri.UriSchemeHttps &&
+                string.Equals(reqUri.Host, VeeraParentUri.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                args.State = CoreWebView2PermissionState.Allow;
+            }
+            else
+            {
+                args.State = CoreWebView2PermissionState.Deny;
+            }
+        };
 
         // Keep in-app navigation restricted to HTTPS on the configured Veera host
         ParentalWebView.CoreWebView2.NavigationStarting += (_, args) =>
