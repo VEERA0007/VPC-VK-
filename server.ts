@@ -42,19 +42,44 @@ const actionLimiter = createSlidingWindowLimiter(120, 60_000);
 const aiLimiter = createSlidingWindowLimiter(20, 60_000);
 const wsFrameLimiter = createSlidingWindowLimiter(300, 10_000);
 
+function ensureDefaults(loaded: FamilyState): FamilyState {
+  if (!loaded.settings) {
+    loaded.settings = {
+      emailDigestEnabled: true,
+      emailDigestFrequency: 'daily',
+      adminCode: '',
+      appVersion: 'V2.9.1.1',
+    };
+  }
+  loaded.devices = loaded.devices.map((d) => ({
+    ...d,
+    features: d.features ?? {
+      socialContentDetection: true,
+      inappropriateImageDetection: true,
+      augmentedSupervisionMode: false,
+      drivingDetection: { enabled: true, speedLimitKmh: 90, alertHardBraking: true },
+      sosSettings: { autoRecordAudio: true, ringOnSos: true, emergencyContacts: ['Meera Patel (+1 650-555-0142)'] },
+    },
+    snapshots: d.snapshots ?? [],
+    callsAndSms: d.callsAndSms ?? [],
+    browsingHistory: d.browsingHistory ?? [],
+  }));
+  return loaded;
+}
+
 function loadState(): FamilyState {
   try {
     if (fs.existsSync(STATE_FILE)) {
       const raw = fs.readFileSync(STATE_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as FamilyState;
       if (parsed && Array.isArray(parsed.devices) && parsed.devices.length > 0) {
-        return parsed;
+        return ensureDefaults(parsed);
       }
     }
   } catch (err) {
     console.warn('Could not load saved Veera state, creating fresh seed:', err);
   }
-  return createInitialFamilyState();
+  return ensureDefaults(createInitialFamilyState());
 }
 
 let state: FamilyState = loadState();
@@ -796,8 +821,90 @@ function handleAction(action: Record<string, unknown>): {
       return { ok: true };
     }
 
+    case 'feature:toggle': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      ensureDefaults(state);
+      const featureKey = String(action.feature || '');
+      if (
+        featureKey === 'socialContentDetection' ||
+        featureKey === 'inappropriateImageDetection' ||
+        featureKey === 'augmentedSupervisionMode'
+      ) {
+        device.features![featureKey] = Boolean(action.enabled);
+        broadcastState();
+        return { ok: true };
+      }
+      return { ok: false, error: 'Unknown feature toggle' };
+    }
+
+    case 'driving:update': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      ensureDefaults(state);
+      const dd = device.features!.drivingDetection;
+      if (typeof action.enabled === 'boolean') dd.enabled = action.enabled;
+      if (typeof action.alertHardBraking === 'boolean') dd.alertHardBraking = action.alertHardBraking;
+      if (typeof action.speedLimitKmh === 'number') {
+        dd.speedLimitKmh = Math.min(140, Math.max(40, Math.round(action.speedLimitKmh)));
+      }
+      broadcastState();
+      return { ok: true };
+    }
+
+    case 'sos_settings:update': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      ensureDefaults(state);
+      const sos = device.features!.sosSettings;
+      if (typeof action.autoRecordAudio === 'boolean') sos.autoRecordAudio = action.autoRecordAudio;
+      if (typeof action.ringOnSos === 'boolean') sos.ringOnSos = action.ringOnSos;
+      if (Array.isArray(action.emergencyContacts)) {
+        sos.emergencyContacts = action.emergencyContacts
+          .map((c) => String(c).trim().slice(0, 64))
+          .filter(Boolean)
+          .slice(0, 5);
+      }
+      broadcastState();
+      return { ok: true };
+    }
+
+    case 'snapshot:add': {
+      if (!device) return { ok: false, error: 'Device not found' };
+      ensureDefaults(state);
+      const kind = action.kind === 'camera' ? 'camera' : 'screen';
+      const caption = String(action.caption || `Manual ${kind} snapshot`).trim().slice(0, 100);
+      const validImage = isValidImageDataUrl(action.dataUrl, 400_000) ? action.dataUrl : undefined;
+      device.snapshots!.unshift({
+        id: `snap-${Date.now()}`,
+        kind,
+        caption,
+        dataUrl: validImage,
+        timestamp: new Date().toISOString(),
+      });
+      device.snapshots = device.snapshots!.slice(0, 20);
+      broadcastState();
+      return { ok: true };
+    }
+
+    case 'settings:update': {
+      ensureDefaults(state);
+      if (typeof action.emailDigestEnabled === 'boolean') {
+        state.settings!.emailDigestEnabled = action.emailDigestEnabled;
+      }
+      if (action.emailDigestFrequency === 'daily' || action.emailDigestFrequency === 'weekly') {
+        state.settings!.emailDigestFrequency = action.emailDigestFrequency;
+      }
+      if (typeof action.adminCode === 'string') {
+        const cleaned = action.adminCode.trim();
+        if (cleaned !== '' && !/^\d{4}$/.test(cleaned)) {
+          return { ok: false, error: 'Admin Code must be exactly 4 digits.' };
+        }
+        state.settings!.adminCode = cleaned;
+      }
+      broadcastState();
+      return { ok: true };
+    }
+
     case 'state:reset': {
-      state = createInitialFamilyState();
+      state = ensureDefaults(createInitialFamilyState());
       broadcastState();
       return { ok: true };
     }

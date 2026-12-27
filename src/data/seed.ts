@@ -448,6 +448,94 @@ export function createInitialFamilyState(): FamilyState {
           micAccess: true,
         },
         guardianConsentAccepted: true,
+        features: {
+          socialContentDetection: true,
+          inappropriateImageDetection: true,
+          augmentedSupervisionMode: false,
+          drivingDetection: {
+            enabled: true,
+            speedLimitKmh: 90,
+            alertHardBraking: true,
+          },
+          sosSettings: {
+            autoRecordAudio: true,
+            ringOnSos: true,
+            emergencyContacts: ['Meera Patel (+1 650-555-0142)', 'School Office (+1 650-555-0199)'],
+          },
+        },
+        snapshots: [
+          {
+            id: 'snap-1',
+            kind: 'screen',
+            caption: 'Home screen check during afternoon break',
+            timestamp: iso(38),
+          },
+          {
+            id: 'snap-2',
+            kind: 'camera',
+            caption: 'Oakridge School pickup courtyard check-in',
+            timestamp: iso(112),
+          },
+        ],
+        callsAndSms: [
+          {
+            id: 'cs-1',
+            kind: 'call',
+            contact: 'Mom (Meera)',
+            summary: 'Incoming call · 2m 14s',
+            direction: 'in',
+            timestamp: iso(45),
+            flagged: false,
+          },
+          {
+            id: 'cs-2',
+            kind: 'sms',
+            contact: 'Unknown (+1 408-555-0177)',
+            summary: 'Free game coins link sent via SMS — review recommended.',
+            direction: 'in',
+            timestamp: iso(82),
+            flagged: true,
+          },
+          {
+            id: 'cs-3',
+            kind: 'call',
+            contact: 'Coach Rivera',
+            summary: 'Missed call',
+            direction: 'missed',
+            timestamp: iso(135),
+            flagged: false,
+          },
+        ],
+        browsingHistory: [
+          {
+            id: 'bh-1',
+            domain: 'khanacademy.org',
+            title: 'Fractions & Ratios Practice — Grade 6',
+            timestamp: iso(18),
+            blocked: false,
+          },
+          {
+            id: 'bh-2',
+            domain: 'unblockedgames.example',
+            title: 'Blocked Web Arcade Portal',
+            timestamp: iso(34),
+            blocked: true,
+          },
+          {
+            id: 'bh-3',
+            domain: 'wikipedia.org',
+            title: 'Solar System — Planetary Orbits',
+            timestamp: iso(62),
+            blocked: false,
+          },
+          {
+            id: 'bh-4',
+            domain: 'nasa.gov',
+            title: 'Artemis Mission Updates for Students',
+            timestamp: iso(94),
+            blocked: false,
+          },
+        ],
       },
       {
         id: 'kid-maya',
@@ -644,6 +732,49 @@ export function createInitialFamilyState(): FamilyState {
           micAccess: true,
         },
         guardianConsentAccepted: true,
+        features: {
+          socialContentDetection: true,
+          inappropriateImageDetection: true,
+          augmentedSupervisionMode: true,
+          drivingDetection: {
+            enabled: false,
+            speedLimitKmh: 80,
+            alertHardBraking: true,
+          },
+          sosSettings: {
+            autoRecordAudio: true,
+            ringOnSos: true,
+            emergencyContacts: ['Meera Patel (+1 650-555-0142)'],
+          },
+        },
+        snapshots: [
+          {
+            id: 'snap-m1',
+            kind: 'screen',
+            caption: 'Duolingo daily practice screen',
+            timestamp: iso(25),
+          },
+        ],
+        callsAndSms: [
+          {
+            id: 'csm-1',
+            kind: 'call',
+            contact: 'Mom (Meera)',
+            summary: 'Outgoing call · 1m 05s',
+            direction: 'out',
+            timestamp: iso(30),
+            flagged: false,
+          },
+        ],
+        browsingHistory: [
+          {
+            id: 'bhm-1',
+            domain: 'pbskids.org',
+            title: 'Science Games for Kids',
+            timestamp: iso(42),
+            blocked: false,
+          },
+        ],
       },
     ],
     alerts: [
@@ -767,6 +898,12 @@ export function createInitialFamilyState(): FamilyState {
         preset: true,
       },
     ],
+    settings: {
+      emailDigestEnabled: true,
+      emailDigestFrequency: 'daily',
+      adminCode: '',
+      appVersion: 'V2.9.1.1',
+    },
     updatedAt: now.toISOString(),
   };
 }

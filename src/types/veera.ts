@@ -1,5 +1,7 @@
 export type AppMode = 'dual' | 'parent' | 'kids';
 
+export type ParentNavTab = 'device' | 'location' | 'family' | 'my';
+
 export type ParentTab =
   | 'overview'
   | 'monitor'
@@ -9,7 +11,15 @@ export type ParentTab =
   | 'web'
   | 'alerts'
   | 'chat'
-  | 'ai';
+  | 'ai'
+  | 'calls_sms'
+  | 'browsing_history'
+  | 'snapshots'
+  | 'driving'
+  | 'sos_settings'
+  | 'permissions'
+  | 'family'
+  | 'my';
 
 export type AppCategory =
   | 'Social'
@@ -149,6 +159,59 @@ export interface MonitoringSession {
   activeRoute: 'home' | 'app' | 'chat' | 'permissions' | 'sos';
 }
 
+export interface DrivingDetectionSettings {
+  enabled: boolean;
+  speedLimitKmh: number;
+  alertHardBraking: boolean;
+}
+
+export interface SosSettings {
+  autoRecordAudio: boolean;
+  ringOnSos: boolean;
+  emergencyContacts: string[];
+}
+
+export interface ChildDeviceFeatures {
+  socialContentDetection: boolean;
+  inappropriateImageDetection: boolean;
+  augmentedSupervisionMode: boolean;
+  drivingDetection: DrivingDetectionSettings;
+  sosSettings: SosSettings;
+}
+
+export interface CapturedSnapshot {
+  id: string;
+  kind: 'screen' | 'camera';
+  caption: string;
+  dataUrl?: string;
+  timestamp: string;
+}
+
+export interface CallSmsLogEntry {
+  id: string;
+  kind: 'call' | 'sms';
+  contact: string;
+  summary: string;
+  direction: 'in' | 'out' | 'missed';
+  timestamp: string;
+  flagged: boolean;
+}
+
+export interface BrowsingHistoryEntry {
+  id: string;
+  domain: string;
+  title: string;
+  timestamp: string;
+  blocked: boolean;
+}
+
+export interface FamilySettings {
+  emailDigestEnabled: boolean;
+  emailDigestFrequency: 'daily' | 'weekly';
+  adminCode: string;
+  appVersion: string;
+}
+
 export interface ChildDevice {
   id: string;
   name: string;
@@ -188,6 +251,10 @@ export interface ChildDevice {
     micAccess: boolean;
   };
   guardianConsentAccepted: boolean;
+  features?: ChildDeviceFeatures;
+  snapshots?: CapturedSnapshot[];
+  callsAndSms?: CallSmsLogEntry[];
+  browsingHistory?: BrowsingHistoryEntry[];
 }
 
 export interface FamilyState {
@@ -202,6 +269,7 @@ export interface FamilyState {
   alerts: SafetyAlert[];
   notifications: MirroredNotification[];
   chatMessages: ChatMessage[];
+  settings?: FamilySettings;
   updatedAt: string;
 }
 

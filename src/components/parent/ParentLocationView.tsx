@@ -6,12 +6,17 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import {
+  Crosshair,
   MapPin,
   Navigation,
   Plus,
+  RefreshCw,
+  Route,
+  Shield,
   ShieldCheck,
   Trash2,
   AlertTriangle,
+  X,
 } from 'lucide-react';
 import { LOCATION_PRESETS } from '../../data/seed';
 import {
@@ -20,6 +25,7 @@ import {
   haversineDistanceMeters,
 } from '../../utils/geofence';
 import { formatRelativeTime } from '../../utils/rules';
+import { Avatar } from '../shared/Avatar';
 import { Toggle } from '../shared/Toggle';
 import type { ChildDevice, GeofenceZone } from '../../types/veera';
 
@@ -187,22 +193,18 @@ function FallbackTacticalMap({
         )}
       </svg>
 
-      {/* Live Child Marker */}
+      {/* Live Child Marker with Avatar Ring */}
       <div
         className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none"
         style={{
-          left: `${Math.max(8, Math.min(92, childPos.x))}%`,
-          top: `${Math.max(10, Math.min(90, childPos.y))}%`,
+          left: `${Math.max(12, Math.min(88, childPos.x))}%`,
+          top: `${Math.max(16, Math.min(72, childPos.y))}%`,
         }}
       >
-        <div className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow">
-          {device.childName}
+        <div className="w-12 h-12 rounded-full bg-white p-0.5 border-[3px] border-[#3662F5] shadow-lg overflow-hidden">
+          <Avatar src={device.avatarUrl} name={device.childName} size="md" />
         </div>
-        <div className="mt-1 w-4 h-4 rounded-full bg-[#1E7CF2] border-2 border-white shadow-md" />
-      </div>
-
-      <div className="absolute bottom-3 left-3 bg-white/95 border border-slate-200 rounded-lg px-3 py-1.5 text-[11px] text-slate-600 shadow-sm">
-        Interactive geofence view · {device.location.lat.toFixed(4)}, {device.location.lng.toFixed(4)}
+        <div className="mt-1 w-3 h-3 rounded-full bg-[#3662F5] ring-4 ring-[#3662F5]/25" />
       </div>
     </div>
   );
@@ -212,6 +214,8 @@ interface ParentLocationViewProps {
   device: ChildDevice;
   geofences: GeofenceZone[];
   quotaExceeded: boolean;
+  fullBleed?: boolean;
+  onNavigateDriving?: () => void;
   onAction: (action: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   onCloudSyncZone?: (zone: {
     id: string;
@@ -229,19 +233,35 @@ export function ParentLocationView({
   device,
   geofences,
   quotaExceeded,
+  fullBleed = false,
+  onNavigateDriving,
   onAction,
   onCloudSyncZone,
 }: ParentLocationViewProps) {
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lng: number } | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [overlayPanel, setOverlayPanel] = useState<'none' | 'history' | 'geofence'>('none');
   const [zoneName, setZoneName] = useState('');
   const [zonePreset, setZonePreset] = useState(LOCATION_PRESETS[2].id);
   const [zoneRadius, setZoneRadius] = useState(250);
   const [formError, setFormError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
 
   const insideZones = geofences.filter((z) => device.currentZoneIds.includes(z.id));
   const nearest = distanceToNearestZone(device.location, geofences);
   const canUseGoogleMaps = Boolean(MAPS_API_KEY) && !quotaExceeded;
+
+  const handleRecenter = () => {
+    setFocusTarget({ lat: device.location.lat, lng: device.location.lng });
+  };
+
+  const handleRefresh = () => {
+    setRefreshing(true);
+    setFocusTarget({ lat: device.location.lat, lng: device.location.lng });
+    setLastRefreshedAt(new Date().toISOString());
+    setTimeout(() => setRefreshing(false), 600);
+  };
 
   const handleAddZone = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -282,6 +302,299 @@ export function ParentLocationView({
     setShowAddForm(false);
     setFocusTarget({ lat: preset.lat, lng: preset.lng });
   };
+
+  const mapNode = canUseGoogleMaps ? (
+    <APIProvider apiKey={MAPS_API_KEY} language="en" region="US">
+      <GoogleMap
+        defaultCenter={{ lat: device.location.lat, lng: device.location.lng }}
+        defaultZoom={14}
+        mapId="DEMO_MAP_ID"
+        gestureHandling="greedy"
+        disableDefaultUI={fullBleed}
+        internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+        className="w-full h-full"
+      >
+        <ImperativeOverlays
+          device={device}
+          geofences={geofences}
+          focusTarget={focusTarget}
+        />
+        <AdvancedMarker
+          position={{ lat: device.location.lat, lng: device.location.lng }}
+          zIndex={30}
+        >
+          <div className="flex flex-col items-center -translate-y-2">
+            <div className="w-12 h-12 rounded-full bg-white p-0.5 border-[3px] border-[#3662F5] shadow-lg overflow-hidden">
+              <Avatar src={device.avatarUrl} name={device.childName} size="md" />
+            </div>
+            <div className="mt-1 w-3 h-3 rounded-full bg-[#3662F5] ring-4 ring-[#3662F5]/25" />
+          </div>
+        </AdvancedMarker>
+        {geofences.map((zone) => (
+          <AdvancedMarker
+            key={zone.id}
+            position={{ lat: zone.lat, lng: zone.lng }}
+            zIndex={10}
+          >
+            <div
+              className="translate-y-5 px-2 py-0.5 rounded bg-white/95 border text-[10px] font-semibold shadow-sm whitespace-nowrap"
+              style={{ borderColor: zone.color, color: zone.color }}
+            >
+              {zone.name}
+            </div>
+          </AdvancedMarker>
+        ))}
+      </GoogleMap>
+    </APIProvider>
+  ) : (
+    <FallbackTacticalMap device={device} geofences={geofences} />
+  );
+
+  if (fullBleed) {
+    return (
+      <div className="relative w-full flex-1 min-h-0 overflow-hidden bg-[#EEF2F7]">
+        {/* Full-bleed map canvas */}
+        <div className="absolute inset-0">{mapNode}</div>
+
+        {/* Top Floating Pill Buttons (matches Screenshot 4) */}
+        <div className="absolute top-4 left-3 right-3 z-20 flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => onNavigateDriving?.()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white text-[#141C2E] text-xs font-semibold shadow-[0_6px_18px_rgba(15,23,42,0.12)] hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Navigation className="w-3.5 h-3.5 text-[#3662F5]" />
+            Driving Detection
+          </button>
+          <button
+            type="button"
+            onClick={() => setOverlayPanel((p) => (p === 'history' ? 'none' : 'history'))}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-semibold shadow-[0_6px_18px_rgba(15,23,42,0.12)] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              overlayPanel === 'history'
+                ? 'bg-[#3662F5] text-white'
+                : 'bg-white text-[#141C2E] hover:bg-slate-50'
+            }`}
+          >
+            <Route className={`w-3.5 h-3.5 ${overlayPanel === 'history' ? 'text-white' : 'text-[#3662F5]'}`} />
+            Route History
+          </button>
+          <button
+            type="button"
+            onClick={() => setOverlayPanel((p) => (p === 'geofence' ? 'none' : 'geofence'))}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-semibold shadow-[0_6px_18px_rgba(15,23,42,0.12)] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              overlayPanel === 'geofence'
+                ? 'bg-[#3662F5] text-white'
+                : 'bg-white text-[#141C2E] hover:bg-slate-50'
+            }`}
+          >
+            <Shield className={`w-3.5 h-3.5 ${overlayPanel === 'geofence' ? 'text-white' : 'text-[#3662F5]'}`} />
+            Geofence
+          </button>
+        </div>
+
+        {/* Overlay Drawer for Route History or Geofence */}
+        {overlayPanel !== 'none' && (
+          <div className="absolute top-16 left-3 right-3 z-30 bg-white/97 backdrop-blur-sm border border-slate-200 rounded-[22px] p-4 shadow-2xl max-h-[340px] overflow-y-auto space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-display font-bold text-[#141C2E]">
+                {overlayPanel === 'history'
+                  ? "Today's Route History"
+                  : `Geofence Safe Zones (${geofences.length})`}
+              </h3>
+              <button
+                type="button"
+                aria-label="Close panel"
+                onClick={() => setOverlayPanel('none')}
+                className="p-1 rounded-full text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {overlayPanel === 'history' ? (
+              <div className="divide-y divide-slate-100">
+                {[...device.locationHistory].reverse().map((pt, idx) => (
+                  <button
+                    key={`${pt.timestamp}-${idx}`}
+                    type="button"
+                    onClick={() => setFocusTarget({ lat: pt.lat, lng: pt.lng })}
+                    className="w-full py-2.5 flex items-start justify-between gap-3 text-left hover:bg-slate-50 rounded-lg px-1 cursor-pointer"
+                  >
+                    <p className="text-xs text-slate-700 font-medium truncate">{pt.address}</p>
+                    <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                      {formatRelativeTime(pt.timestamp)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="divide-y divide-slate-100">
+                  {geofences.map((zone) => {
+                    const dist = haversineDistanceMeters(device.location, zone);
+                    const inside = dist <= zone.radiusMeters;
+                    return (
+                      <div key={zone.id} className="py-2 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusTarget({ lat: zone.lat, lng: zone.lng });
+                            setOverlayPanel('none');
+                          }}
+                          className="text-left min-w-0 cursor-pointer"
+                        >
+                          <p className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: zone.color }}
+                            />
+                            {zone.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {inside ? 'Inside zone' : `${formatDistance(dist)} away`} · {zone.radiusMeters}m
+                          </p>
+                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Toggle
+                            checked={zone.notifyExit}
+                            label={`Exit alert for ${zone.name}`}
+                            onChange={(next) =>
+                              void onAction({ type: 'geofence:update', zoneId: zone.id, notifyExit: next })
+                            }
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Delete ${zone.name}`}
+                            onClick={() => void onAction({ type: 'geofence:delete', zoneId: zone.id })}
+                            className="p-1 text-slate-400 hover:text-[#DC2626] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {showAddForm ? (
+                  <form onSubmit={handleAddZone} className="pt-2 border-t border-slate-100 space-y-2">
+                    <input
+                      type="text"
+                      value={zoneName}
+                      onChange={(e) => {
+                        setZoneName(e.target.value);
+                        setFormError(null);
+                      }}
+                      placeholder="Safe zone name (e.g., Piano Studio)"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#3662F5]/25"
+                    />
+                    <select
+                      value={zonePreset}
+                      onChange={(e) => setZonePreset(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                    >
+                      {LOCATION_PRESETS.filter((p) => p.id !== 'outside').map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} — {p.address}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                      <span className="tabular-nums shrink-0">{zoneRadius}m</span>
+                      <input
+                        type="range"
+                        min={100}
+                        max={1000}
+                        step={50}
+                        value={zoneRadius}
+                        onChange={(e) => setZoneRadius(Number(e.target.value))}
+                        className="flex-1 accent-[#3662F5]"
+                      />
+                    </div>
+                    {formError && <p className="text-[11px] text-[#DC2626]">{formError}</p>}
+                    <button
+                      type="submit"
+                      className="w-full py-2 text-xs font-semibold rounded-xl bg-[#3662F5] text-white cursor-pointer"
+                    >
+                      Save Safe Zone
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddForm(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-xl bg-[#EBF2FF] text-[#2852E5] hover:bg-blue-100 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Safe Zone
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Bottom-right Circular GPS Recenter Button (matches Screenshot 4) */}
+        <button
+          type="button"
+          aria-label="Center map on child"
+          onClick={handleRecenter}
+          className="absolute right-4 bottom-[154px] z-20 w-11 h-11 rounded-full bg-white text-[#141C2E] shadow-[0_6px_18px_rgba(15,23,42,0.14)] flex items-center justify-center hover:bg-slate-50 cursor-pointer"
+        >
+          <Crosshair className="w-5 h-5" />
+        </button>
+
+        {/* Bottom Floating White Address Card (matches Screenshot 4) */}
+        <div className="absolute bottom-7 left-3 right-3 z-20 bg-white rounded-[22px] p-4 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-full ring-2 ring-[#EBF2FF] overflow-hidden shrink-0">
+                <Avatar src={device.avatarUrl} name={device.childName} size="md" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-display font-bold text-[#141C2E] uppercase tracking-wide truncate">
+                  {device.childName}
+                </h3>
+                <p className="text-[11px] font-medium text-[#16A34A] truncate">
+                  {insideZones.length > 0
+                    ? `Safe zone: ${insideZones.map((z) => z.name).join(', ')}`
+                    : nearest
+                    ? `${formatDistance(nearest.distanceMeters)} from ${nearest.zone.name}`
+                    : 'Tracking live'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                aria-label="Focus directions on map"
+                onClick={handleRecenter}
+                className="w-9 h-9 rounded-full bg-[#F1F5F9] text-[#141C2E] flex items-center justify-center hover:bg-[#E2E8F0] cursor-pointer"
+              >
+                <Navigation className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Refresh live location"
+                onClick={handleRefresh}
+                className="w-9 h-9 rounded-full bg-[#F1F5F9] text-[#141C2E] flex items-center justify-center hover:bg-[#E2E8F0] cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-[#64748B]">
+            <span className="truncate">{device.location.address}</span>
+            <span className="text-[11px] text-[#94A3B8] tabular-nums shrink-0">
+              {formatRelativeTime(lastRefreshedAt || device.location.timestamp)}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

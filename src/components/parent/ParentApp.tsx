@@ -1,20 +1,16 @@
+import { useEffect, useRef, useState } from 'react';
 import {
-  Bell,
-  Clock,
-  Globe,
-  LayoutDashboard,
+  ArrowLeft,
+  CheckCircle2,
+  Home,
+  Lightbulb,
   MapPin,
-  MessageSquare,
-  Monitor,
-  Plus,
-  ShieldBan,
-  Cloud,
-  LogOut,
-  Sparkles,
+  Smartphone,
+  User as UserIcon,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { Avatar } from '../shared/Avatar';
-import { ParentOverview } from './ParentOverview';
+import { ParentDeviceHome } from './ParentDeviceHome';
 import { ParentMonitorView } from './ParentMonitorView';
 import { ParentLocationView } from './ParentLocationView';
 import { ParentAppsView } from './ParentAppsView';
@@ -22,19 +18,40 @@ import { ParentScreenTimeView } from './ParentScreenTimeView';
 import { ParentWebFilterView } from './ParentWebFilterView';
 import { ParentAlertsView, ParentChatView } from './ParentAlertsChatView';
 import { ParentAiGuardView } from './ParentAiGuardView';
-import type { ChildDevice, FamilyState, ParentTab } from '../../types/veera';
+import {
+  BrowsingHistoryView,
+  CallsSmsView,
+  DrivingDetectionView,
+  PermissionsChecklistView,
+  SnapshotsGalleryView,
+  SosSettingsView,
+} from './ParentFeatureSheets';
+import { ParentFamilyTab } from './ParentFamilyTab';
+import { ParentMyTab } from './ParentMyTab';
+import type { ChildDevice, FamilyState, ParentNavTab, ParentTab } from '../../types/veera';
 import type { LiveFrameMap } from '../../hooks/useVeeraSync';
 
-const NAV_ITEMS: { id: ParentTab; label: string; shortLabel: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
-  { id: 'monitor', label: 'Live Monitor', shortLabel: 'Monitor', icon: Monitor },
-  { id: 'location', label: 'Location', shortLabel: 'Location', icon: MapPin },
-  { id: 'apps', label: 'App Blocker', shortLabel: 'Apps', icon: ShieldBan },
-  { id: 'screentime', label: 'Screen Time', shortLabel: 'Time', icon: Clock },
-  { id: 'web', label: 'Web & Notifs', shortLabel: 'Web', icon: Globe },
-  { id: 'alerts', label: 'Alerts', shortLabel: 'Alerts', icon: Bell },
-  { id: 'chat', label: 'Family Chat', shortLabel: 'Chat', icon: MessageSquare },
-  { id: 'ai', label: 'AI Guard', shortLabel: 'AI Guard', icon: Sparkles },
+const SUB_VIEW_TITLES: Partial<Record<ParentTab, string>> = {
+  monitor: 'Remote Monitoring',
+  apps: 'App Management',
+  screentime: 'Screen Time & Downtime',
+  web: 'Website & Notification Rules',
+  alerts: 'Device Alerts',
+  chat: 'Family Chat',
+  ai: 'Social Content & AI Guard',
+  calls_sms: 'Calls & SMS Monitoring',
+  browsing_history: 'Browsing History',
+  snapshots: 'Screen & Camera Snapshots',
+  driving: 'Driving Detection',
+  sos_settings: 'SOS Settings',
+  permissions: 'Required Permissions',
+};
+
+const BOTTOM_TABS: { id: ParentNavTab; label: string; target: ParentTab; icon: typeof Smartphone }[] = [
+  { id: 'device', label: 'Device', target: 'overview', icon: Smartphone },
+  { id: 'location', label: 'Location', target: 'location', icon: MapPin },
+  { id: 'family', label: 'Family', target: 'family', icon: Home },
+  { id: 'my', label: 'My', target: 'my', icon: UserIcon },
 ];
 
 interface ParentAppProps {
@@ -51,6 +68,7 @@ interface ParentAppProps {
   cloudUser: User | null;
   onSignIn: () => void;
   onSignOut: () => void;
+  onSwitchToKids?: () => void;
   onCloudSyncZone?: (zone: {
     id: string;
     name: string;
@@ -85,23 +103,87 @@ export function ParentApp({
   cloudUser,
   onSignIn,
   onSignOut,
+  onSwitchToKids,
   onCloudSyncZone,
   onCloudSyncPolicy,
   compact = false,
 }: ParentAppProps) {
-  const unreadAlertsCount = state.alerts.filter((a) => !a.acknowledged).length;
+  const [helperModal, setHelperModal] = useState<'none' | 'updates' | 'hidden_kids'>('none');
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab]);
+
+  const isTopTab =
+    activeTab === 'overview' ||
+    activeTab === 'location' ||
+    activeTab === 'family' ||
+    activeTab === 'my';
+
+  const activeNav: ParentNavTab =
+    activeTab === 'location'
+      ? 'location'
+      : activeTab === 'family'
+      ? 'family'
+      : activeTab === 'my'
+      ? 'my'
+      : 'device';
 
   const renderContent = () => {
     switch (activeTab) {
       case 'overview':
         return (
-          <ParentOverview
+          <ParentDeviceHome
+            state={state}
             device={activeDevice}
-            geofences={state.geofences}
             alerts={state.alerts}
             onNavigate={onSelectTab}
+            onOpenBind={onOpenBind}
             onAction={onAction}
-            compact={compact}
+            onOpenCheckUpdates={() => setHelperModal('updates')}
+            onOpenHiddenKidsHelp={() => setHelperModal('hidden_kids')}
+          />
+        );
+      case 'location':
+        return (
+          <ParentLocationView
+            device={activeDevice}
+            geofences={state.geofences}
+            quotaExceeded={quotaExceeded}
+            fullBleed
+            onNavigateDriving={() => onSelectTab('driving')}
+            onAction={onAction}
+            onCloudSyncZone={onCloudSyncZone}
+          />
+        );
+      case 'family':
+        return (
+          <ParentFamilyTab
+            state={state}
+            activeDevice={activeDevice}
+            cloudUser={cloudUser}
+            onSelectDevice={(id) => void onAction({ type: 'device:select', deviceId: id })}
+            onNavigate={onSelectTab}
+            onOpenBind={onOpenBind}
+            onAction={onAction}
+          />
+        );
+      case 'my':
+        return (
+          <ParentMyTab
+            state={state}
+            activeDevice={activeDevice}
+            cloudUser={cloudUser}
+            onSignIn={onSignIn}
+            onSignOut={onSignOut}
+            onSelectDevice={(id) => void onAction({ type: 'device:select', deviceId: id })}
+            onNavigate={onSelectTab}
+            onOpenBind={onOpenBind}
+            onAction={onAction}
           />
         );
       case 'monitor':
@@ -111,16 +193,6 @@ export function ParentApp({
             screenFrames={screenFrames}
             cameraFrames={cameraFrames}
             onAction={onAction}
-          />
-        );
-      case 'location':
-        return (
-          <ParentLocationView
-            device={activeDevice}
-            geofences={state.geofences}
-            quotaExceeded={quotaExceeded}
-            onAction={onAction}
-            onCloudSyncZone={onCloudSyncZone}
           />
         );
       case 'apps':
@@ -161,183 +233,163 @@ export function ParentApp({
             onNavigate={onSelectTab}
           />
         );
+      case 'calls_sms':
+        return <CallsSmsView device={activeDevice} onAction={onAction} />;
+      case 'browsing_history':
+        return <BrowsingHistoryView device={activeDevice} onAction={onAction} />;
+      case 'snapshots':
+        return (
+          <SnapshotsGalleryView
+            device={activeDevice}
+            screenFrames={screenFrames}
+            cameraFrames={cameraFrames}
+            onAction={onAction}
+          />
+        );
+      case 'driving':
+        return <DrivingDetectionView device={activeDevice} onAction={onAction} />;
+      case 'sos_settings':
+        return <SosSettingsView device={activeDevice} onAction={onAction} />;
+      case 'permissions':
+        return <PermissionsChecklistView device={activeDevice} onAction={onAction} />;
     }
   };
 
-  if (compact) {
-    return (
-      <div className="flex flex-col h-full min-w-0">
-        {/* Compact Parent Toolbar for Dual View */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-3 mb-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 overflow-x-auto">
-              <span className="text-xs font-display font-bold text-slate-900 pr-2 border-r border-slate-200 whitespace-nowrap">
-                Veera Parental Control
-              </span>
-              {state.devices.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => onAction({ type: 'device:select', deviceId: d.id })}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    d.id === activeDevice.id
-                      ? 'bg-[#1E7CF2]/10 text-[#1562C9]'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Avatar src={d.avatarUrl} name={d.childName} size="xs" />
-                  {d.childName}
-                </button>
-              ))}
-            </div>
-            <span className="text-[11px] text-slate-500 tabular-nums whitespace-nowrap hidden sm:inline">
-              {state.devices.length} devices paired
-            </span>
-          </div>
-
-          <nav aria-label="Parental control sections" className="flex flex-wrap items-center gap-1 pb-0.5">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {item.shortLabel}
-                  {item.id === 'alerts' && unreadAlertsCount > 0 && (
-                    <span className={`font-mono text-[10px] ${active ? 'text-blue-200' : 'text-[#DC2626]'}`}>
-                      {unreadAlertsCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="flex-1 min-w-0">{renderContent()}</div>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-col lg:flex-row gap-5 items-start">
-      {/* Full Dashboard Sidebar */}
-      <aside className="w-full lg:w-64 shrink-0 bg-white border border-slate-200 rounded-2xl p-4 lg:sticky lg:top-20 space-y-5">
-        <div>
-          <p className="text-[11px] font-medium text-slate-500 px-2 mb-2">Managed Devices</p>
-          <div className="space-y-1">
-            {state.devices.map((d) => {
-              const selected = d.id === activeDevice.id;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => onAction({ type: 'device:select', deviceId: d.id })}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                    selected
-                      ? 'bg-[#1E7CF2]/10 text-[#0B4DA2]'
-                      : 'hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  <Avatar src={d.avatarUrl} name={d.childName} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold truncate">{d.name}</p>
-                    <p className="text-[11px] text-slate-500 tabular-nums">
-                      {d.battery}% · {d.isLocked ? 'Locked' : 'Active'}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+    <div
+      className={`w-full mx-auto bg-[#F4F6FB] border border-slate-200/90 rounded-[34px] shadow-[0_18px_50px_rgba(15,23,42,0.10)] overflow-hidden flex flex-col ${
+        compact ? 'max-w-[440px] h-[720px] lg:h-[750px]' : 'max-w-[480px] h-[760px]'
+      }`}
+    >
+      {/* Back Header for Sub-Views */}
+      {!isTopTab && (
+        <div className="bg-white border-b border-slate-100 px-3 py-3 flex items-center gap-2 shrink-0 sticky top-0 z-30">
           <button
             type="button"
-            onClick={onOpenBind}
-            className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border border-dashed border-slate-300 text-slate-700 hover:border-[#1E7CF2] hover:text-[#1E7CF2] transition-colors cursor-pointer"
+            aria-label="Back to Device dashboard"
+            onClick={() => onSelectTab('overview')}
+            className="w-9 h-9 rounded-full hover:bg-slate-100 text-[#141C2E] flex items-center justify-center cursor-pointer shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
-            Bind New Device
+            <ArrowLeft className="w-5 h-5" />
           </button>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-display font-bold text-[#141C2E] truncate">
+              {SUB_VIEW_TITLES[activeTab] || 'Veera Parental Control'}
+            </h2>
+            <p className="text-[11px] text-[#64748B] truncate">{activeDevice.name}</p>
+          </div>
         </div>
+      )}
 
-        <nav aria-label="Veera Parental Control navigation" className="space-y-0.5">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+      {/* Main Scrollable Screen Area */}
+      <main
+        ref={mainRef}
+        className={`flex-1 min-w-0 min-h-0 flex flex-col ${activeTab === 'location' ? 'overflow-hidden' : 'overflow-y-auto'}`}
+      >
+        {isTopTab ? renderContent() : <div className="p-3.5">{renderContent()}</div>}
+      </main>
+
+      {/* Bottom 4-Tab Navigation Bar (exact match to all 4 screenshots) */}
+      <nav
+        aria-label="Veera Parental Control tabs"
+        className="bg-white border-t border-slate-100 px-2 pt-2 pb-2.5 grid grid-cols-4 gap-1 shrink-0 sticky bottom-0 z-30"
+      >
+        {BOTTOM_TABS.map((item) => {
+          const Icon = item.icon;
+          const active = activeNav === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectTab(item.target)}
+              className="flex flex-col items-center gap-1 cursor-pointer group"
+            >
+              <span
+                className={`px-4 py-1.5 rounded-full transition-colors ${
+                  active ? 'bg-[#EBF2FF] text-[#335CF2]' : 'text-[#8C98A9] group-hover:text-[#475569]'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5">
-                  <Icon className="w-4 h-4" />
-                  {item.label}
-                </span>
-                {item.id === 'alerts' && unreadAlertsCount > 0 && (
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      active ? 'text-amber-300' : 'text-[#DC2626]'
-                    }`}
-                  >
-                    {unreadAlertsCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+                <Icon className="w-5 h-5 stroke-[2]" />
+              </span>
+              <span
+                className={`text-[11px] font-medium ${
+                  active ? 'text-[#335CF2] font-semibold' : 'text-[#8C98A9]'
+                }`}
+              >
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
 
-        <div className="pt-4 border-t border-slate-100">
-          {cloudUser ? (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 px-1">
-                <Avatar src={cloudUser.photoURL || state.parentAvatarUrl} name={cloudUser.displayName || 'Parent'} size="xs" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 truncate">
-                    {cloudUser.displayName || 'Parent'}
-                  </p>
-                  <p className="text-[10px] text-[#16A34A]">Cloud Sync Active</p>
-                </div>
-              </div>
+      {/* Lightweight Helper Modals for Check Updates & Open Hidden Veera Kids */}
+      {helperModal !== 'none' && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xs bg-white rounded-[24px] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[#141C2E]">
+                {helperModal === 'updates' ? 'Software Updates' : 'Open Veera Kids'}
+              </h3>
               <button
                 type="button"
-                onClick={onSignOut}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                aria-label="Close modal"
+                onClick={() => setHelperModal('none')}
+                className="p-1 rounded-full text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
+                <X className="w-4 h-4" />
               </button>
             </div>
-          ) : (
+
+            {helperModal === 'updates' ? (
+              <div className="flex flex-col items-center text-center gap-2 py-2">
+                <CheckCircle2 className="w-10 h-10 text-[#16A34A]" />
+                <p className="text-sm font-bold text-[#141C2E]">
+                  {state.settings?.appVersion || 'V2.9.1.1'} — Up to date
+                </p>
+                <p className="text-xs text-[#64748B]">
+                  All protection rules and live sync services are running the latest version.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs text-slate-600">
+                <div className="flex items-center gap-2 text-[#3662F5] font-semibold">
+                  <Lightbulb className="w-4 h-4 shrink-0" />
+                  <span>Guardian-consented companion access</span>
+                </div>
+                <p>
+                  To open Veera Kids on the child&apos;s device, use the Veera Kids shortcut or launch
+                  it directly with your family pairing code.
+                </p>
+                {onSwitchToKids && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHelperModal('none');
+                      onSwitchToKids();
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-[#3662F5] text-white font-semibold cursor-pointer"
+                  >
+                    Open Veera Kids View
+                  </button>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={onSignIn}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+              onClick={() => setHelperModal('none')}
+              className="w-full py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              <Cloud className="w-3.5 h-3.5 text-[#1E7CF2]" />
-              Sign In for Cloud Sync
+              Done
             </button>
-          )}
+          </div>
         </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 min-w-0 w-full">{renderContent()}</main>
+      )}
     </div>
   );
 }

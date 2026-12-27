@@ -243,8 +243,11 @@ export default function App() {
       {/* Main Workspace */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
         {mode === 'dual' ? (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            <div className="xl:col-span-8 min-w-0">
+          <div className="flex flex-col lg:flex-row items-start justify-center gap-8">
+            <div className="w-full max-w-[440px] min-w-0 flex flex-col items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Veera Parental Control
+              </span>
               <ParentApp
                 state={state}
                 activeDevice={activeDevice}
@@ -259,6 +262,7 @@ export default function App() {
                 cloudUser={cloudUser}
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
+                onSwitchToKids={() => setMode('kids')}
                 onCloudSyncZone={
                   cloudUser ? (z) => syncGeofenceToCloud(cloudUser, z).catch(console.error) : undefined
                 }
@@ -269,7 +273,10 @@ export default function App() {
               />
             </div>
 
-            <div className="xl:col-span-4 xl:sticky xl:top-22 flex justify-center">
+            <div className="w-full max-w-[410px] lg:sticky lg:top-22 flex flex-col items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Veera Kids
+              </span>
               <VeeraKidsApp
                 device={activeDevice}
                 pairingCode={state.pairingCode}
@@ -297,6 +304,7 @@ export default function App() {
             cloudUser={cloudUser}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
+            onSwitchToKids={() => setMode('kids')}
             onCloudSyncZone={
               cloudUser ? (z) => syncGeofenceToCloud(cloudUser, z).catch(console.error) : undefined
             }
